@@ -1,0 +1,32 @@
+{
+  "agentMode": "",
+  "permissions": {
+    "deny": [
+      "command(sudo)",
+      "command(rm -rf)",
+      "command(chmod 777)",
+      "command(chmod -R 777)",
+      "command(find /shared)",
+      "command(ls -R /shared)",
+      "write_file(WORKSHOP_ROOT/.agents)"
+    ],
+    "allow": [
+      "command(sinfo)",
+      "command(squeue)",
+      "command(sacct)",
+      "command(ls)",
+      "command(cat)",
+      "command(head)",
+      "command(tail)",
+      "command(grep)",
+      "command(wc)",
+      "command(diff)",
+      "command(echo)",
+      "command(date)",
+      "command(python3 labs/grounding/audit_job_script.py)",
+      "command(python3 labs/pipeline/check_results.py)",
+      "command(python3 labs/contracts/validate_contract.py)",
+      "write_file(WORKSHOP_ROOT/jobs)"
+    ]
+  }
+}

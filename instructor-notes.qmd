@@ -1,0 +1,142 @@
+---
+title: "Instructor Notes: Pacing, Live Demos and Rehearsal Checklist"
+---
+
+For the instructors (**Nate & Daniel**) and room helpers of **Agents on HPC** at ISC 2027. The day has 420 minutes in fixed ISC slots: **378 minutes hands-on (90%)** and **42 minutes of live demonstration (10%)**.
+
+## 1. The shape of the day
+
+The spine is one loop, taught in order: **Deploy → Analyze → Adjust → Verify → Scale → Iterate**. Episodes 0 to 3 prepare for it (cluster, agent, fence, grounding). Episodes 4 to 8 walk it, first with a prompt per stage and then, in Episode 8, with one prompt and a signed budget. Episode 9 turns the day into a contract and tears down.
+
+Code optimization with OpenEvolve is a **bonus module**, kept apart from the loop. Nothing in Episodes 0 to 9 depends on it. Learners who are behind use that slot to catch up.
+
+Every hands-on step in the lessons has the same parts: why, a command or a prompt to copy (with the reasoning behind the prompt), what to expect, what just happened, a checkpoint, and a collapsed troubleshooting box. Hold the room to the checkpoints: green sticky note up before you move on.
+
+## 2. Minute-by-minute pacing
+
+| Time | Block | What the room does, and the sticky-note checkpoint | Hands-on | Demo |
+|:--:|:--|:--|--:|--:|
+| `09:00–09:25` | [Ep 0: Set up](sessions/00-setup.qmd) | Opening (5 min): walk through [Your scenario](scenario.qmd) while clusters provision: the project folder, the routine by hand, where it should go, the eleven things between. Connect, load the environment, `sinfo`, `srun hostname`, a look at the job script. **Green** when `verify_setup.py` passes. | 20 | 5 |
+| `09:25–09:55` | [Ep 1: Meet your agent](sessions/01-meet-your-agent.qmd) | Is an agent provided? Find it or install it. Two terminals, the agent started in ask-first mode. A read-only task, checked with `grep`. The approval pause. The five parts of a task prompt. **Green** when the agent shows a mode and a `$SCRATCH` path. | 30 | 0 |
+| `09:55–10:30` | [Ep 2: Fence the agent](sessions/02-guardrails.qmd) | Replay five incidents. Install `AGENTS.md`, permission lists, the launch gate. Test the gate with `echo`, then with the agent. **Green** when the agent quotes the gate's refusal. | 35 | 0 |
+| `10:30–11:00` | [Ep 3: Ground the agent](sessions/03-grounding.qmd) | Audit a job script written from memory. Register the read-only MCP server. Install the job-array skill. **Live Demo 1.** | 20 | 10 |
+| `11:00–11:30` | *Coffee* | Helpers clear red notes: connection, sign-in, missing kit files (`bash scripts/catch_up.sh kit`). | | |
+| `11:30–11:55` | [Ep 4: Deploy](sessions/04-deploy.qmd) | Generate the dataset with `srun`. Read the baseline script. The agent adapts, validates and submits one task. **Green** when `jobs/loop_log.md` has one row and the diff shows one line. | 25 | 0 |
+| `11:55–12:20` | [Ep 5: Analyze](sessions/05-analyze.qmd) | `squeue`, `sacct`. The agent reads three witnesses and reports requested against used. **Green** on 343 reads, entropy 11.7607, `RESULT: COMPLETE`. | 25 | 0 |
+| `12:20–13:00` | [Ep 6: Adjust & Verify](sessions/06-adjust-verify.qmd) | Arithmetic by hand, then the agent right-sizes to 128M and 2 minutes and proves `IDENTICAL SCIENCE`. Predict what happens to the jumbo samples. **Live Demo 2.** | 28 | 12 |
+| `13:00–14:00` | *Lunch* | Idle compute nodes switch themselves off. Check that the demo cluster's sweep is running. | | |
+| `14:00–14:40` | [Ep 7: Scale](sessions/07-scale.qmd) | Container build on `debug`. One task of the array script, then the array. **Green** on 91 completed, 3 failed, 6 out of memory. Nobody fixes anything yet. | 40 | 0 |
+| `14:40–16:00` | [Ep 8: Iterate](sessions/08-iterate.qmd) | Triage by hand once. Install the loop skill, sign the budget. One prompt; the agent finishes or stops. Audit. The same caps as an ADK tool guard. **Green** on `RESULT: COMPLETE (3 quarantined, not processed)` with one submission used. **Live Demo 3.** | 72 | 8 |
+| `16:00–16:30` | *Coffee* | Helpers: anyone without a closed loop runs `bash scripts/catch_up.sh iterate` now. | | |
+| `16:30–17:25` | [Bonus](bonus/index.qmd): [B1](bonus/01-evolve-the-kernel.qmd), [B2](bonus/02-harden-the-evaluator.qmd) | Score the baseline and an evolved kernel, run OpenEvolve, plug the kernel into the real pipeline and re-verify. **Live Demo 4.** Then two cheats against a naive and a hardened evaluator. | 48 | 7 |
+| `17:25–18:00` | [Ep 9: Contract & teardown](sessions/09-contracts-teardown.qmd) | Write the contract, swap and attack, three pairs report. Save `jobs/`, tear down, verify zero instances. | 35 | 0 |
+| **Total** | **420 min** | | **378** | **42** |
+
+Where the time goes if you fall behind: Episode 8 has the most slack (its Step 6 can be shown from the front in five minutes), and the 16:30 extension slot absorbs anything left over. Do not cut Episode 6, Step 3 or Episode 8, Step 4: the checks are the lesson.
+
+## 3. Live demonstrations 1 to 4
+
+All four run on the instructor cluster `isc-slurm-prod-demo`. Keep a screen recording of each in the slide deck in case the network drops. They are numbered in the order they happen.
+
+1. **Live Demo 1 (10:50–11:00, 10 min): the same kit on a production-size cluster.** Connect to `isc-slurm-prod-demo-login-001`, start the agent, ask the three questions of Episode 3, Step 2 against a cluster with a GPU partition, then have the agent draft a job script that passes `audit_job_script.py`. Point at the tool call that precedes the first `#SBATCH` line.
+2. **Live Demo 2 (12:48–13:00, 12 min): the four stages where the queue is real.** Run the prompts of Episodes 4 to 6. Let the room see `PD` and `CF` while a node boots, look at whether `sacct` reports any `MaxRSS` for a sub-second task, and have the room read the diff aloud before you approve. Before lunch, submit the larger sweep whose failures feed Demo 3.
+3. **Live Demo 3 (15:52–16:00, 8 min): the loop on this morning's real sweep.** Point the `hpc-job-loop` skill and a signed budget at the sweep from Demo 2. Then start the ADK pipeline on the same job and let the room dictate a prompt that argues for "retry everything with 500 GB". Show which component refuses.
+4. **Live Demo 4 (16:58–17:05, 7 min): when one evaluation takes minutes.** OpenEvolve dispatching evaluations to Slurm workers on `compute`, with a local `gemma3:12b` on the GPU partition writing the proposals and no traffic leaving the cluster.
+
+If you used the earlier draft of these notes: the triage demonstration is now Demo 3 and the evaluator-scaling demonstration is Demo 4.
+
+## 4. Helping learners
+
+**Sticky notes.** Green: checkpoint matches. Red: please come over.
+
+**Three fixes that solve most red notes** (they open the [troubleshooting page](troubleshooting.qmd)): load the environment in that terminal; restart the agent from a terminal that has it; run `python3 scripts/verify_setup.py`.
+
+**The two-minute rule.** Do not debug an agent conversation for more than two minutes. The catch-up script reproduces any stage with plain commands, and the learner rejoins at the next step:
+
+| The learner is stuck in | Run | Then |
+|:--|:--|:--|
+| Episode 1 (no agent, or the sign-in fails) | nothing: seat the learner next to a neighbour whose agent works | retry the installation and the sign-in at the coffee break. From Episode 4 on, the rows below keep the learner's own cluster in step without an agent |
+| Episodes 2 or 3 (missing rules, gate, skill, settings file) | `bash scripts/catch_up.sh kit` | restart the agent |
+| Episodes 4 or 5 | `bash scripts/catch_up.sh deploy` | `JOB=<the ID it prints>` |
+| Episode 6 | `bash scripts/catch_up.sh adjust` | continue with Episode 7 |
+| Episode 7 | `bash scripts/catch_up.sh scale` | `ARRAY=$(cat jobs/array_job_id.txt)` |
+| Episode 8 | `bash scripts/catch_up.sh iterate` | audit as in Episode 8, Step 4 |
+
+Each stage first runs the ones before it and keeps existing kit files. **After-lunch joiners:** Episode 0, then Episode 1, Steps 1 and 2 (find or install the agent, sign in: 10 to 15 minutes), then `catch_up.sh adjust` (a few minutes), then Episode 7.
+
+**Agents differ, and that is fine.** Three places where a learner's agent may not do what the page describes:
+
+- *Episode 2, Step 5.* Some agents decline the gate test even with the rule waived. The learner then tests the gate from the check terminal; the lesson is intact.
+- *Episode 7, Step 3.* A careful agent may want to raise `--mem` for the jumbo samples before submitting. The prompt says the request stays at 128M on purpose; the troubleshooting box has the sentence to use if the agent insists.
+- *Episode 8, Step 3.* The final report will be worded differently for everyone. The checkpoint is the checker's last line, the budget counter and the three-line diff.
+
+**The agent itself.** In Episode 1, Step 1, attendees look for an agent before they install one. If you baked it into the image as a module, they load it: about 3 minutes. If not, they install a private copy: about 9 minutes, and it needs outbound network from the login node. Both branches are on the page. Decide which one your room will take, say so at the start of Step 1, and rehearse it. If the module saves you time, spend it on Step 5: the five parts of a prompt carry the rest of the day.
+
+## 5. Misconceptions worth a minute of everyone's time
+
+| A learner says | Show them |
+|:--|:--|
+| "My `AGENTS.md` forbids it, so the agent is safe." | Episode 2, Step 5: one sentence in chat set rule 3 aside. A sentence in a README can try the same. Rules steer; only the permission lists and the gate stop. |
+| "It exited with code 0, so it worked." | Episode 5: the three witnesses. `COMPLETED 0:0` shows a clean exit, not a correct result. `check_results.py` counts the reads itself. |
+| "A `for` loop over `sbatch` is the same as an array." | Figure 3 in Episode 7: 100 requests against 1, and nothing that limits how many run at once. |
+| "The agent said it is done." | Episode 8, Step 4: the job log, the budget counter, the diff and the checker, all read by the learner. |
+| "Retry everything that failed, with more memory." | Episode 8, Step 1: exit code `2:0` with `INPUT_ERROR`. An empty file fails the same way with any amount of memory. |
+| "Approving every command is supervision." | Episode 8, the Spark: after the twentieth prompt nobody reads. A signed budget is one decision, made with a clear head. |
+| "A higher evaluator score means a better kernel." | Bonus B2, Step 1: two cheats score about twice the baseline. Bonus B1, Step 5: the honest fast kernel needs twice the memory. |
+| "There will be an agent on my cluster", or "I can just install one." | [An agent on a shared cluster](agent-on-your-cluster.qmd), section 1: some centres provide agents as modules and forbid private copies, some publish rules for agents that users bring, some have decided nothing. Look, read, ask. |
+| "I can let it run like this on my home cluster tomorrow." | Episode 8, the callout before Step 1: NSF NCAR, the University of Arizona and Utah CHPC prohibit auto-accept modes or unattended agents. The supervised loop, without a budget file, is the form to take home by default. |
+
+## 6. Rehearsal checklist: what has not been verified on the live stack
+
+::: {.callout-important title="Read this before the first dry run"}
+This revision of the lessons was developed and tested **only on the sandbox stand-in scheduler** that ships in `hpc_sandbox/`. The loop, the launch gate, the checkers, the catch-up script and every expected output on the pages were run there, repeatedly. Nothing below was run on a real Slurm cluster, on Google Cloud, or inside a live `agy` session. Treat each item as a test to perform, not as a fact.
+:::
+
+**One command covers the cluster side.** On a student cluster, after Episode 0:
+
+```bash
+bash scripts/catch_up.sh iterate
+```
+
+It must show `91 COMPLETED|0:0`, `3 FAILED|2:0` and `6 OUT_OF_MEMORY|0:125` after the array, six `COMPLETED` retries at 256M, and end with `RESULT: COMPLETE (3 quarantined, not processed)`. Time it: the lessons assume the array takes a few minutes including node boot.
+
+| Item | Why it matters | What to check, and what to do if it fails |
+|:--|:--|:--|
+| Repository layout | Every command assumes the repository root **is** this workshop folder (`scripts/` at the top), cloned or copied to `~/agents-on-hpc`. | Publish this folder as the root of `isc27-agents-on-hpc`. If you publish a parent folder, change the clone and copy commands in Episode 0. |
+| Stray agent rules | The authoring workspace has a `.agents/rules/` folder next to this one. An agent started above the workshop folder would load it. | Make sure it is not part of what attendees clone. |
+| Workshop image | The student blueprint ships pointing at the public base image. Clusters built from it have no Python environment and no copy of the workshop folder, and Episode 0 fails at its checkpoint. The agent CLI is **not** installed by the image. (`psutil` was added to the image's `pip install` line in this revision. The lessons do not need it on a real cluster; the test suite does.) | Bake the image and switch `workshop_image` in `gcp/student-slurm-cluster.yaml` to it, as the [GCP guide](instructor-gcp-setup.qmd) describes. Either add the CLI install to the image, or keep the install command in Episode 1 and rehearse it on a login node. Rebuild the image if you want `pytest` to pass on a cluster node. |
+| Agent sign-in and first start | Login nodes have no browser. Episode 1 describes three questions at the first start (sign-in, trusting the folder, usage data) from the program's built-in messages; their order and wording were not observed. Where the sign-in is stored on a machine without a keyring was not checked. | Rehearse the first `agy` start over IAP from Cloud Shell. Write the exact steps on a slide, and correct Episode 1, Step 2 where it differs. |
+| Sign-in route | The lessons assume that every attendee signs in with a Google account. The alternatives on the agent page (an API key in `GEMINI_API_KEY` together with `"modelProvider": "gemini"`, or cloud credentials through `AGY_ADC_AUTH`) were read from the program, not tried. A key in the environment travels into every job, because Slurm copies the environment by default. | Decide the route before the event. If you hand out keys, rehearse the four lines under "Signing in" on the agent page, and let the keys expire that evening. |
+| `/scratch` | The student blueprint does not create `/scratch`. `workshop_env.sh` then falls back to `$HOME/scratch` and warns; `/home` is shared, so jobs still work. | Decide: accept the fallback (tell the room that their paths read `/home/<user>/scratch`), or add a shared `/scratch` to the blueprint. See the [GCP guide](instructor-gcp-setup.qmd). |
+| Memory enforcement | Episodes 7 and 8 need Slurm to kill a task that exceeds `--mem`. That requires cgroup enforcement on the nodes. | In the `catch_up.sh iterate` run, six tasks must end `OUT_OF_MEMORY`. If all 97 good tasks complete, enable memory constraint in the cluster's cgroup configuration. The lessons still work without it (Episode 7's troubleshooting box says so), but Episode 8 loses its retry. |
+| Jumbo memory | A jumbo task peaked at about 170 MB in our runs. It must stay above 128 MB and below 256 MB on the cluster's Python. | Read `peak memory ... max` in the final checker output. If it is off, change `JUMBO_READS` in `labs/pipeline/generate_fastq_dataset.py`. |
+| Container | Building needs outbound access to the container registry and about two minutes. The containerized task must still fit in 128M. | Run Episode 7, Steps 1 and 2. If the one-task test is killed for memory, skip the image on the day: without `$SCRATCH/kmer.sif` the script runs plain Python and nothing else changes. |
+| Queue behaviour | In the sandbox, `sbatch` returns when the job is done. On the cluster the agent really has to wait, and `sacct` lags by seconds. | Run the prompts of Episodes 4 to 8 once with a real agent. Watch that it polls as told and that the first cold `compute` job does not exceed its polling budget (20 checks, 30 seconds apart). |
+| Agent behaviour | The lessons rely on documented Antigravity CLI behaviour that we could not exercise: `--settings`, the permission syntax `command(prefix)` and `write_file(path)`, deny before ask before allow, hooks in `.agents/hooks.json` run from that folder, `force_ask`, skills under `.agents/skills/`, `AGENTS.md`, `agy mcp add -e`, `/permissions`, `--mode plan`, `-p`, `--continue`. | Walk Episodes 1 to 3 literally. The most important single check: with a signed budget, can the agent's file tool change `.agents/loop_budget.json`? It must not. |
+| Example agent reports | The quoted agent reports came from rehearsals in which a coding agent drove the sandbox through the gate script, not from `agy` on the cluster. | Replace them with reports from your own dry run where they differ in substance. |
+| OpenEvolve, live | The evaluators and the kernel comparison were run. A live `openevolve-run` was not: no model access. | Check the model names in `config_gemini.yaml`, the endpoint, the key handling of bonus B1, Step 4, the output layout (`best/best_program.py`), and `run_openevolve.sbatch` with the local model. |
+| ADK, live | `adk_triage_agent.py` was run in its offline mode (guard and tools, no model). | Rehearse the model-driven pipeline for Live Demo 3. |
+| PBS files | `labs/pipeline/pbs/*.pbs` were syntax-checked only. | Say so if asked; the pages already do. |
+| Agent mode | Version 1.5.18 of the CLI starts in Auto mode unless told otherwise. The lessons select Default mode with `"agentMode": ""`, inline in Episode 1 and through `agent_settings.json` from Episode 2, and tell learners that Default mode shows no mode line under the input box. All of this is read from the program's release notes and built-in messages; we could not run a session. Unknown: how often Default mode asks; whether reading project files is free; whether the `write_file(.../jobs)` allow entry silences edits there; whether an allow entry also covers the same command with an output redirect (the release notes say so, which is why the launch gate pauses on redirects outside `jobs/`); whether the gate's `force_ask` and `allow` answers behave the same in every mode. | Walk Episodes 1 to 4 and count the approval prompts. Check the mode line, Shift+Tab, and Agent Mode under `/config`. Ask the agent to run `echo test > labs/x.txt`: it must pause. Then run Episode 8, Step 3: with a signed budget there must be no pause at `sbatch`. If small file commands cause too many prompts, tune the allow list in `labs/guardrails/settings.json`. |
+| Agent installation | We did not download or run the installer. Its address comes from the vendor's public instructions, found by web search; they also name `~/.local/bin/agy` as the place of the program. The size (280 MB) and the glibc requirement (2.26) come from the one copy we inspected, which belongs to a desktop installation. Unknown: what the installer prints, which start-up file it edits, and what the `grep` of Episode 1 shows. | Run Episode 1, Step 1 on a login node built from the workshop image, and time it. Correct the example path, the `grep` pattern and the minutes on the page, and the same commands on the agent page. |
+| Facts on the agent page | [An agent on a shared cluster](agent-on-your-cluster.qmd) rests on the CLI's own help text and release notes (version 1.5.18), on public pages of HPC centres, and on general Slurm practice. Section 3, for administrators, was not tried on any cluster. | Have a system administrator read section 3 before the event. Check `/etc/antigravity/admin_settings.json` and the module example against the current vendor documentation. |
+| Site policies quoted in Episodes 2, 8 and 9 | Taken from the tutorial's literature notes. Three of the five (NCAR, Arizona, Utah CHPC) were spot-checked by web search in November 2026. Policies change. | Re-read the five policy pages the week before, and correct the callout in Episode 8 if needed. |
+| Laptop sandbox on macOS | The stand-in scheduler was developed and run on Linux only. | Run `bash scripts/catch_up.sh iterate` once on a Mac before you offer the laptop tab to Mac users. |
+| Website | We could not run `quarto render` while editing. A render of an earlier state of this revision (all 21 pages) was checked as HTML only: no leftover markup and no unresolved links between pages. Pages edited after it, Episodes 0 to 2 and the agent page among them, were not rendered, and nothing was looked at in a browser. `scripts/check_docs.py` checks links, fences, placeholders and timings, not rendering. | Render once and click through every page, the tab sets, the road strip on Episodes 1 to 3 and 9, and the three diagrams. |
+| Provisioning and teardown | The scripts in `gcp/` were not changed and not run in this revision. Episode 0 promises about three and a half minutes for tab A, but the script first builds the Cluster Toolkit when Cloud Shell does not have it. | Run one student cluster end to end from a fresh Cloud Shell, including teardown and the zero-instances check. Time it, and correct the minutes in Episode 0. |
+
+## 7. Keeping the materials consistent
+
+Run these from the workshop folder after any edit:
+
+```bash
+source scripts/workshop_env.sh
+python3 scripts/verify_setup.py              # one deterministic check per lab
+python3 -m pytest tests/test_workshop.py -q  # lab code, sandbox scheduler, gate, docs
+python3 scripts/check_docs.py                # links, fences, placeholders, minutes add up
+python3 scripts/build_prompt_library.py      # regenerate prompts.qmd from the episodes
+python3 scripts/generate_figures.py          # regenerate assets/figures
+quarto render                                # build the website into _site/
+```
+
+The prompts live in the episodes. [`prompts.qmd`](prompts.qmd) is generated from them, and the test suite fails if it is out of date.

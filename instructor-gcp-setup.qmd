@@ -1,0 +1,114 @@
+---
+title: "Instructor Guide: Provisioning On-Demand GCP Slurm Clusters"
+---
+
+This operational runbook covers everything instructors need to give **every attendee their own isolated, on-demand Slurm HPC cluster on Google Cloud Platform (GCP)**—without touching a shared university supercomputer or risking conference Wi-Fi meltdowns.
+
+## 1. Per-Attendee Cluster Architecture
+
+Each attendee cluster uses the open-source **Google Cloud Cluster Toolkit (`gcluster`)** and **`schedmd-slurm-gcp-v6`** modules defined in [`gcp/student-slurm-cluster.yaml`](gcp/student-slurm-cluster.yaml):
+
+```{mermaid}
+flowchart LR
+    B["Attendee Laptop (Browser / Cloud Shell)"] -->|"IAP SSH Tunnel (No Public IP)"| L["slurm-login (e2-standard-4)"]
+    L -->|"sinfo / sbatch / srun"| C["slurm-controller + NFS /home"]
+    C -->|"Warm 1 Node"| D["debug partition (e2-standard-2 static)"]
+    C -->|"Auto-scale 0..4 Nodes"| P["compute partition (c2d-standard-4 dynamic)"]
+    L -.->|"Vertex AI / AI Studio"| G["Gemini 2.5 Flash API"]
+    P -.->|"Bonus module, local model"| O["Local Ollama gemma3:4b (Pre-baked)"]
+```
+
+### Why This Blueprint Fits a Conference Classroom
+- **Zero Filestore delay or minimum cost:** The controller exports `/home` over NFS, cutting provisioning time from ~12 minutes down to **~3.5 minutes** and eliminating GCP Filestore's 1 TB minimum charge per student.
+- **Fits inside default GCP trial/credit quotas:** `1` login (`4 vCPU`) + `1` controller (`4 vCPU`) + `1` static debug (`2 vCPU`) + max `4` dynamic compute (`16 vCPU`) = **26 vCPU peak** (or 18 vCPU if `node_count_dynamic_max: 2`), with zero public IPs via Identity-Aware Proxy (`--tunnel-through-iap`).
+- **Pre-baked custom OS image (`workshop-image-packer.yaml`):** All Conda packages (`numpy`, `matplotlib`, `pyyaml`, `psutil`, `mcp`, `openevolve`, `google-genai`, `google-adk`, `pytest`), `apptainer`, Ollama, and `gemma3:4b` model weights are baked *days before the workshop* so 60 students never download multi-GB wheels over conference Wi-Fi.
+
+::: {.callout-warning title="Three gaps to close before the event"}
+These were found while the lessons were revised. None has been tested on a deployed cluster; the full list is the [rehearsal checklist](instructor-notes.qmd).
+
+1. **There is no `/scratch`.** The lessons keep job data, logs and results in `$SCRATCH`, which defaults to `/scratch/<user>` on a real Slurm cluster. Nothing in `gcp/student-slurm-cluster.yaml` creates or mounts that path. `scripts/workshop_env.sh` then falls back to `$HOME/scratch` with a warning, and because `/home` is shared with the compute nodes, jobs still find their data. Either accept the fallback and tell the room, or add a shared file system mounted at `/scratch` on the controller, the login node and both node sets, with a writable directory per user.
+2. **The agent CLI is not in the image.** `gcp/workshop-image-packer.yaml` installs Python packages, Apptainer and Ollama, but not `agy`. Either let attendees install a private copy in Episode 1, Step 1, which is what the lesson assumes, or provide it as a module, following section 3 of [An agent on a shared cluster](agent-on-your-cluster.qmd). Attendees then take the "provided" branch of that step.
+3. **Memory limits must be enforced.** Episodes 7 and 8 rely on Slurm killing a task that exceeds `--mem` (state `OUT_OF_MEMORY`). Confirm that the deployed cluster constrains memory through cgroups, with the single rehearsal command in the checklist.
+
+One line of the image definition was changed in this revision: `psutil` was added to the `pip install` list. The lessons do not need it on a real Slurm cluster. The test suite does, because it runs the stand-in scheduler. Rebuild the image if you want `pytest` to pass on a cluster node.
+:::
+
+## 2. Choose Your Delivery Model: Pattern A vs. Pattern B
+
+| Dimension | Pattern A: Attendee Self-Deploy (`provision_student_cluster.sh`) | Pattern B: Pre-Warmed Classroom Fleet (`fleet_manager.py`) |
+|:---|:---|:---|
+| **Best when** | Attendees redeem individual GCP promo credits in their own project | Instructors control one funded GCP project and want **0-minute wait** at 09:00 |
+| **Provisioning timing** | Run in **Google Cloud Shell** during 09:00–09:10 (~3.5 min) | Pre-deployed at **07:30 AM** via `fleet_manager.py` across 3 European/US regions |
+| **Attendee access** | Full project owner in own GCP sandbox | Least-privilege IAM (`compute.osLogin`, `iap.tunnelResourceAccessor`, `aiplatform.user`) |
+| **Quota burden** | Distributed across each attendee's own GCP project | Concentrated in instructor project (requires quota request at T-4 weeks) |
+
+::: {.callout-important title="Recommended Conference Best Practice"}
+Use **Pattern B** for 25 pre-warmed seats (`seat-01` .. `seat-25`) as instant walk-in clusters **plus Pattern A** (`provision_student_cluster.sh`) for attendees bringing their own GCP billing/credits—and keep **`hpc_sandbox` local fallback** ready if an attendee's corporate laptop blocks Cloud Shell or IAP.
+:::
+
+## 3. Cost Model & Budget Alerts (60 Attendees, 8 Hours)
+
+Because `compute` nodes start at `0` static VMs and auto-suspend after `300 seconds` idle (`suspend_timeout: 300`), idle lunch breaks and coffee breaks cost almost nothing:
+
+| Component | Machine Type | Hourly Cost / Unit | 8-Hr Workshop Total |
+|:---|:---|---:|---:|
+| **Per-Attendee Login + Controller** | `2 × e2-standard-4` (private IP) | ~\$0.27/hr (or `e2-standard-2` \$0.13/hr) | \$1.90 |
+| **Per-Attendee Warm Debug Node** | `1 × e2-standard-2` (`node_count_static: 1`) | \$0.067/hr | \$0.54 |
+| **Per-Attendee Dynamic Compute** | `0–4 × c2d-standard-4` (~45 min active total) | \$0.18/hr active | ~\$0.14 |
+| **Total per Attendee (8 hrs)** | — | **~\$0.30/hr average** | **~\$2.40 – \$2.60 / seat** |
+| **60-Attendee Cohort** | 60 isolated Slurm clusters | — | **~\$145 – \$156 total** |
+| **Instructor Production Cluster** | `instructor-production-cluster.yaml` (incl. `g2-standard-8` L4 GPU) | ~\$1.80/hr | **~\$18 (10 hrs)** |
+
+Always set a **GCP Billing Budget Alert** at **50%, 80%, and 100%** of \$250 before the event!
+
+## 4. Instructor Timeline (T-4 Weeks to T+30 Min)
+
+### T-4 Weeks: Credits & Regional Quota Check
+1. Request **Google Cloud EDU / Event Credits** (budget \$300 total for `60` student clusters + instructor production cluster + image build buffer).
+2. If using Pattern B (shared instructor project), request vCPU quota increases across three regions near Hamburg using `gcp/fleet_manager.py plan --seats 60`:
+   - `europe-west4` (Netherlands): 20 clusters → request `400` CPUs (`E2`/`C2D`)
+   - `europe-west3` (Frankfurt): 20 clusters → request `400` CPUs (`E2`/`C2D`)
+   - `us-central1` (Iowa fallback): 20 clusters → request `400` CPUs + `16` NVIDIA L4 GPUs for instructor production demo.
+
+### T-3 Days: Bake the Pre-Loaded Workshop Image
+Run Packer once via Cluster Toolkit so every dependency and `gemma3:4b` model sits inside your custom Rocky Linux 9 Slurm image:
+
+```bash
+# Set your project ID in gcp/workshop-image-packer.yaml, then build once (~12 min):
+gcluster create gcp/workshop-image-packer.yaml --vars "project_id=$GOOGLE_CLOUD_PROJECT"
+gcluster deploy isc27-image-build --auto-approve
+
+# Grant attendees (or workshop group) compute.imageUser on the resulting image family:
+# family: isc27-hpc-agents-rocky9
+```
+
+Update `gcp/student-slurm-cluster.yaml` to point `workshop_image.family` to `isc27-hpc-agents-rocky9` and `workshop_image.project` to your host image project.
+
+### T-2 Hours: Deploy Production Demo Cluster & Verify Fallback Videos
+1. Deploy [`gcp/instructor-production-cluster.yaml`](gcp/instructor-production-cluster.yaml) for **Live Demos 1–4**:
+   ```bash
+   gcluster create gcp/instructor-production-cluster.yaml --vars "project_id=$GOOGLE_CLOUD_PROJECT"
+   gcluster deploy isc-slurm-prod-demo --auto-approve
+   ```
+2. Verify `sinfo`, `apptainer --version`, `agy --version`, and Ollama `gemma3:12b` on the L4 `gpu` partition.
+3. Keep pre-recorded 1080p terminal captures of Live Demos 1–4 in your local slide deck in case conference room Wi-Fi drops.
+
+### During the Workshop: Instant Seat Assignment & Monitoring
+Use `gcp/fleet_manager.py` to hand out a pre-warmed cluster seat in 5 seconds:
+
+```bash
+python3 gcp/fleet_manager.py assign-seat \
+  --project "$GOOGLE_CLOUD_PROJECT" \
+  --seat 12 \
+  --email researcher@university.edu \
+  --execute
+```
+
+### T+30 Minutes (18:00): Mandatory Zero-Orphan Teardown Audit
+In Episode 9 (17:50), walk every self-deploying attendee through `bash gcp/teardown_student_cluster.sh`. At **18:15**, run an audit across all instructor regions to guarantee zero orphan compute instances, persistent disks, or static IPs remain billed:
+
+```bash
+python3 gcp/fleet_manager.py teardown-fleet --seats 60
+gcloud compute instances list --project="$GOOGLE_CLOUD_PROJECT"
+gcloud compute disks list --project="$GOOGLE_CLOUD_PROJECT"
+```

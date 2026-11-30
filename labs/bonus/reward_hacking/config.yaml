@@ -1,0 +1,19 @@
+max_iterations: 15
+checkpoint_interval: 5
+random_seed: 42
+
+llm:
+  api_base: "https://generativelanguage.googleapis.com/v1beta/openai/"
+  models:
+    - name: "gemini-2.5-flash"
+      weight: 1.0
+  temperature: 0.7
+
+evaluator:
+  timeout: 30
+  enable_artifacts: true
+  cascade_evaluation: true
+  cascade_thresholds: [0.25]
+
+diff_based_evolution: true
+enforce_evolve_blocks: true

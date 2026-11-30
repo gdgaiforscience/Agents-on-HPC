@@ -1,0 +1,20 @@
+Bootstrap: docker
+From: python:3.12-slim
+
+# Build from the workshop root, on a compute node (never on the login node):
+#   srun --partition=debug --cpus-per-task=2 --mem=4G \
+#     apptainer build "$SCRATCH/kmer.sif" labs/pipeline/kmer_container.def
+# The %files path below is relative to the directory you run the build from.
+
+%files
+    labs/pipeline/kmer_pipeline.py /opt/pipeline/kmer_pipeline.py
+
+%post
+    pip install --no-cache-dir numpy==2.2.3
+    chmod 755 /opt/pipeline/kmer_pipeline.py
+
+%runscript
+    exec python3 /opt/pipeline/kmer_pipeline.py "$@"
+
+%test
+    python3 -c "import numpy; import sys; print('Container OK:', sys.version.split()[0])"

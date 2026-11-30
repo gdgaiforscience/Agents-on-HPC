@@ -1,0 +1,29 @@
+#!/bin/bash
+# PBS Professional twin of ../submit_smoke.sbatch, for clusters that run PBS.
+# The workshop cluster runs Slurm, so this file is syntax-checked only: review it
+# against your site's documentation before the first qsub.
+#
+#   qsub labs/pipeline/pbs/submit_smoke.pbs        then: qstat -x <jobid>
+#
+# Differences from Slurm worth knowing:
+#   - PBS does not pass your environment to the job unless you ask (-V).
+#   - PBS starts the job in $HOME, not in the directory you submitted from.
+#   - "-q" is the queue (Slurm: partition); resources are one "-l select=" chunk.
+#PBS -N kmer_smoke
+#PBS -q debug
+#PBS -l select=1:ncpus=1:mem=2gb
+#PBS -l walltime=00:15:00
+#PBS -j oe
+#PBS -o /scratch/YOUR_USER/logs/
+#PBS -V
+
+set -euo pipefail
+: "${SCRATCH:?SCRATCH must be set in the shell you submit from}"
+: "${WORKSHOP_ROOT:?WORKSHOP_ROOT must be set in the shell you submit from}"
+cd "$PBS_O_WORKDIR"
+
+python3 "$WORKSHOP_ROOT/labs/pipeline/kmer_pipeline.py" \
+  --manifest "$SCRATCH/fastq_data/manifest.tsv" \
+  --output-dir "$SCRATCH/kmer_shards" \
+  --task-id 1 \
+  --k 6

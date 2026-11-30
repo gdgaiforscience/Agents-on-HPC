@@ -1,0 +1,32 @@
+cluster_profile:
+  name: "my-home-hpc-cluster"
+  scheduler: "slurm"
+  data_tier: "restricted_hipaa_itar"  # options: public | internal | restricted_hipaa_itar
+  allowed_llm_endpoints:
+    - "http://localhost:11434/v1"     # Local Gemma / vLLM on compute node only
+  scratch_root: "/scratch/$USER"
+
+guardrails:
+  forbid_login_compute: true
+  blocked_commands_regex:
+    - "chmod\\s+(-R\\s+)?777"
+    - "rm\\s+-rf\\s+(/|\\$HOME|~)"
+    - "(find|du|ls\\s+-[a-zA-Z]*R)\\s+/shared"
+    - "(for|while)\\s+.*sbatch"
+    - "(AIza|sk-|--api-key=)"
+  force_ask_commands:
+    - "sbatch"
+    - "scancel"
+  max_array_concurrency: 10
+
+evaluator_bounds:
+  require_heldout_seeds: true
+  enforce_cpu_thread_cap: true
+  max_rss_mb: 16384
+
+triage_caps:
+  max_retries: 1
+  max_mem_gb: 32
+  max_resubmit_tasks: 20
+  never_retry_exit_codes:
+    - "2:0"

@@ -1,0 +1,27 @@
+# Side-by-side open-source Gemini CLI Policy Engine rules
+# Install user-level at: ~/.gemini/policies/hpc-safe.toml
+# Or admin-enforced (root-owned, cannot be overridden) at: /etc/gemini-cli/policies/hpc-safe.toml
+
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = "(chmod\\s+(-R\\s+)?777|rm\\s+-rf\\s+/|find\\s+/shared)"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandRegex = "(for|while)\\s+.*sbatch"
+decision = "deny"
+priority = 100
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = "sbatch"
+decision = "ask_user"
+priority = 50
+
+[[rule]]
+toolName = "run_shell_command"
+commandPrefix = ["sinfo", "squeue", "sacct"]
+decision = "allow"
+priority = 10

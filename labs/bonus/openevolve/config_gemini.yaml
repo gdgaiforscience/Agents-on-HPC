@@ -1,0 +1,33 @@
+max_iterations: 15
+checkpoint_interval: 5
+random_seed: 42
+
+llm:
+  api_base: "https://generativelanguage.googleapis.com/v1beta/openai/"
+  models:
+    - name: "gemini-2.5-flash"
+      weight: 0.7
+    - name: "gemini-2.5-flash-lite"
+      weight: 0.3
+  temperature: 0.7
+
+prompt:
+  include_artifacts: true
+  system_message: |
+    You are optimizing a bioinformatics k-mer counting kernel inside an HPC pipeline.
+    Return bit-exact k-mer counts over valid A/C/G/T windows while respecting
+    single-core allocation limits (SLURM_CPUS_PER_TASK=1). Prefer vectorized NumPy.
+
+database:
+  population_size: 24
+  num_islands: 3
+  migration_interval: 5
+
+evaluator:
+  timeout: 30
+  enable_artifacts: true
+  cascade_evaluation: false   # this evaluator has one stage; bonus B2 adds a cascade
+  parallel_evaluations: 2
+
+diff_based_evolution: true
+enforce_evolve_blocks: true

@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Workshop sandbox stand-in for the Slurm command of the same name (see ../mini_slurm.py)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from hpc_sandbox.mini_slurm import main  # noqa: E402
+
+main(Path(__file__).name)

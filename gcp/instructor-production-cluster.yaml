@@ -1,0 +1,87 @@
+---
+blueprint_name: isc27-instructor-prod-slurm
+
+vars:
+  project_id: ## SET_INSTRUCTOR_PROJECT_ID ##
+  deployment_name: isc-slurm-prod-demo
+  region: europe-west4
+  zone: europe-west4-a
+  slurm_image:
+    family: slurm-gcp-6-12-hpc-rocky-linux-9
+    project: schedmd-slurm-public
+
+deployment_groups:
+  - group: primary
+    modules:
+      - id: network
+        source: modules/network/vpc
+        settings:
+          enable_cloud_router: true
+          enable_cloud_nat: true
+
+      - id: private_service_access
+        source: modules/network/private-service-access
+        use: [network]
+
+      - id: homefs
+        source: modules/file-system/filestore
+        use: [network, private_service_access]
+        settings:
+          local_mount: /home
+
+      - id: compute_nodeset
+        source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+        use: [network]
+        settings:
+          machine_type: c2d-standard-8
+          node_count_static: 2
+          node_count_dynamic_max: 16
+          instance_image: $(vars.slurm_image)
+          allow_automatic_updates: false
+
+      - id: gpu_nodeset
+        source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+        use: [network]
+        settings:
+          machine_type: g2-standard-8
+          node_count_static: 1
+          node_count_dynamic_max: 2
+          instance_image: $(vars.slurm_image)
+          allow_automatic_updates: false
+
+      - id: compute_partition
+        source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+        use: [compute_nodeset]
+        settings:
+          partition_name: compute
+          is_default: true
+
+      - id: gpu_partition
+        source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+        use: [gpu_nodeset]
+        settings:
+          partition_name: gpu
+          is_default: false
+
+      - id: slurm_login
+        source: community/modules/scheduler/schedmd-slurm-gcp-v6-login
+        use: [network]
+        settings:
+          machine_type: e2-standard-8
+          enable_login_public_ips: false
+
+      - id: slurm_controller
+        source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
+        use:
+          - network
+          - homefs
+          - compute_partition
+          - gpu_partition
+          - slurm_login
+        settings:
+          machine_type: e2-standard-8
+          instance_image: $(vars.slurm_image)
+          enable_controller_public_ips: false
+          cloud_parameters:
+            resume_timeout: 420
+            suspend_timeout: 300

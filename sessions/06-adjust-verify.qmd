@@ -1,0 +1,277 @@
+---
+title: "Episode 6: Adjust & Verify — Right-Size from Evidence"
+---
+
+::: {.loop-map}
+[1 Deploy]{.stage .done} [→]{.arrow} [2 Analyze]{.stage .done} [→]{.arrow} [3 Adjust]{.stage .here} [→]{.arrow} [4 Verify]{.stage .here} [→]{.arrow} [5 Scale]{.stage} [→]{.arrow} [6 Iterate]{.stage}
+:::
+
+::: {.episode-meta}
+<span class="meta-pill meta-pill-stage">Loop stages 3 and 4 of 6</span>
+<span class="meta-pill meta-pill-blue">Hands-on: 28 min</span>
+<span class="meta-pill meta-pill-yellow">Demo: 12 min</span>
+<span class="meta-pill meta-pill-green">Time: 12:20 – 13:00</span>
+:::
+
+::: {.callout-note title="At a glance"}
+**You need:** an analyzed smoke job: the first row of `jobs/loop_log.md` has a result, and `$SCRATCH/kmer_shards/shard_0001.json` exists. Not there? `bash scripts/catch_up.sh deploy`.
+
+**Questions**
+
+- How do I turn a measurement into a resource request?
+- How do I know that changing the request did not change the result?
+- What is the risk of sizing a whole sweep from one sample?
+
+**Objectives**
+
+- Work out a new memory and time request from a stated rule.
+- Have the agent apply it as a two-line change, resubmit, and wait.
+- Prove with a deterministic comparison that the science is identical.
+- Predict what the new request means for the six jumbo samples.
+:::
+
+## 1. The Spark & Big Picture
+
+A resource request is a reservation, and the scheduler enforces it in both directions.
+
+Ask for too much, and you hold memory nobody else can use while your job sits in a corner of it. Bigger and longer requests also fit into fewer gaps in the schedule, so they tend to wait longer. Ask for too little, and the job is killed the moment it crosses the line.
+
+Think of booking a table. Booking for twenty when two will come keeps eighteen seats empty all evening.
+
+*Where the comparison breaks down:* a restaurant will squeeze in a third chair. A scheduler will not: go one megabyte over, and the job is gone. So right-sizing has two ways to fail, and the second one is abrupt. That is why Stage 3 (Adjust) is always followed by Stage 4 (Verify).
+
+In Episode 5 you measured that the smoke task used about 15 MB of its 2,048 MB and a fraction of a second of its 15 minutes. Now you will act on it, by a rule, and prove that nothing else changed.
+
+## 2. Hands-On Micro-Steps
+
+### Step 1 (3 min): Do the arithmetic before the agent does
+
+*Why:* if you cannot predict the agent's answer, you cannot check it.
+
+The rule for this workshop:
+
+- `--mem` = 2 × measured peak memory, rounded **up** to a power of two, and **never below 128M**
+- `--time` = 10 × measured run time, rounded **up** to whole minutes, and **never below 2 minutes**
+
+::: {.callout-important title="Predict before you run"}
+Your measurements: peak memory about 15.3 MB, run time about 0.025 s. What will `--mem` and `--time` be?
+:::
+
+::: {.callout-tip collapse="true" title="Answer"}
+- Memory: 2 × 15.3 = 30.6 MB, rounded up to a power of two is 32 MB. That is below the floor, so **128M**.
+- Time: 10 × 0.025 s = 0.25 s, rounded up to whole minutes is 1 minute. Below the floor, so **00:02:00**.
+
+Both values are set by the floors. For small tasks that is normal: the Python interpreter alone needs memory, and Slurm counts time in minutes. The headroom factors (2× and 10×) start to matter when tasks are bigger.
+
+Try one where they do: a task that peaked at 170 MB and ran for 14 s. The rule gives 2 × 170 = 340 MB, so **512M**, and 10 × 14 = 140 s, so **00:03:00**. Keep that task in mind. You will meet it after lunch.
+:::
+
+### Step 2 (12 min): Adjust and verify, with the agent
+
+*Why:* these are Stages 3 and 4. Notice how the prompt is now shorter than in Episode 4: your `slurm-job-array` skill already knows how to validate, submit and log, so your prompt can focus on the *baseline backup*, the *sizing rule*, and the *scientific comparison*.
+
+**Active check before you approve:** keep your two Step 1 numbers (`128M` and `00:02:00`) in front of you. When the launch gate pauses at `sbatch`, verify that the agent's diff shows those exact two values before allowing it.
+
+::: {.agent-prompt}
+**Copy this prompt to your agent**
+
+```text
+Right-size the smoke job from the evidence in jobs/loop_log.md and shard_0001.json,
+using the slurm-job-array skill, then verify that the science did not change.
+
+1. Keep the baseline first: copy $SCRATCH/kmer_shards/shard_0001.json to
+   $SCRATCH/baseline/shard_0001.json and jobs/smoke.sbatch to jobs/smoke.baseline.sbatch.
+2. In jobs/smoke.sbatch, change ONLY --mem and --time by this rule (show your arithmetic and diff):
+     --mem  = 2 x measured peak memory, rounded up to a power of two, never below 128M
+     --time = 10 x measured run time, rounded up to whole minutes, never below 2 minutes
+3. Validate, submit, and poll squeue (10 s apart, at most 6 checks) until finished.
+4. Confirm COMPLETED 0:0 in sacct, then prove the output is unchanged:
+     python3 labs/pipeline/check_results.py --compare $SCRATCH/baseline/shard_0001.json $SCRATCH/kmer_shards/shard_0001.json
+
+Report the old and new request, the new job ID and state, and the last line of the compare output.
+If any step fails, stop and tell me—do not attempt a second fix.
+```
+:::
+
+::: {.prompt-why}
+**Why this prompt is shaped this way**
+
+- *Shorter, because the skill carries the boilerplate.* You no longer spell out `audit_job_script.py`, `sbatch --test-only`, `--parsable`, or `jobs/loop_log.md`—the `slurm-job-array` skill from Episode 3 supplies them.
+- *"Keep the baseline first."* The rerun overwrites `shard_0001.json`. Saving both the shard and the script makes `diff` and `--compare` exact.
+- *Explicit rule + "show your arithmetic".* Wrong arithmetic hidden inside a plausible flag is a classic LLM slip; Step 1 gave you the answer key in advance.
+- *`check_results.py --compare` is a program, not an opinion.* `RESULT: IDENTICAL SCIENCE` is an exit code.
+- *"Do not attempt a second fix."* If a tighter limit breaks a job, an unguarded agent starts guessing higher numbers. You want it to stop and report.
+:::
+
+**What you should see.** Two copies, a two-line edit, the arithmetic, two validations, and then the launch gate pausing at `sbatch`. Before you approve, read the diff the agent printed: two lines, `--mem` and `--time`, nothing else. Then the agent waits, checks and compares. From one of our test runs:
+
+```text
+The right-sized smoke job ran cleanly and the science is unchanged.
+
+Arithmetic (measurements from job 1001's result file: peak 15.3 MB, run time 0.023 s)
+- --mem: 2 × 15.3 MB = 30.6 MB, rounded up to a power of two is 32 MB, which is below
+  the floor, so 128M.
+- --time: 10 × 0.023 s = 0.23 s, rounded up to whole minutes is 1 minute, which is below
+  the floor, so 00:02:00.
+
+Diff of jobs/smoke.sbatch (nothing else touched)
+  -#SBATCH --mem=2G
+  -#SBATCH --time=00:15:00
+  +#SBATCH --mem=128M
+  +#SBATCH --time=00:02:00
+
+New job: 1002, submitted with sbatch --parsable jobs/smoke.sbatch.
+sacct reports COMPLETED, exit 0:0, run with 128M and 00:02:00.
+Compare, last line: RESULT: IDENTICAL SCIENCE
+
+The baseline is kept at /scratch/alice/baseline/shard_0001.json, and job 1002 rewrote the
+shard before I compared. Job 1002 is recorded in jobs/loop_log.md.
+```
+
+**What just happened?** The agent closed one full turn of the loop: a measured change (Stage 3), a rerun, and a proof that the output is the same (Stage 4). The request is now 16 times smaller in memory and 7.5 times shorter in time.
+
+### Step 3 (6 min): Verify the verification
+
+*Why:* this is the step people skip. Three commands, one minute.
+
+In your **check terminal**:
+
+```bash
+diff jobs/smoke.baseline.sbatch jobs/smoke.sbatch
+```
+
+```text
+11,12c11,12
+< #SBATCH --mem=2G
+< #SBATCH --time=00:15:00
+---
+> #SBATCH --mem=128M
+> #SBATCH --time=00:02:00
+```
+
+Find the new job ID in the job log:
+
+```bash
+cat jobs/loop_log.md
+```
+
+You should see two rows now: the baseline job with its result filled in, and the right-sized rerun. Check the accounting of the second one. Use **your** number:
+
+```bash
+JOB2=1002
+sacct -X -j $JOB2 --format=JobID,JobName,State,ExitCode,Elapsed,ReqMem,Timelimit
+```
+
+```text
+JobID           JobName      State ExitCode    Elapsed     ReqMem  Timelimit 
+------------ ---------- ---------- -------- ---------- ---------- ---------- 
+1002_1       kmer_smoke  COMPLETED      0:0   00:00:00       128M   00:02:00 
+```
+
+```bash
+python3 labs/pipeline/check_results.py --compare \
+  "$SCRATCH/baseline/shard_0001.json" "$SCRATCH/kmer_shards/shard_0001.json"
+```
+
+```text
+  identical: task_id, sample_id, k, n_reads, total_kmers, unique_kmers, shannon_entropy_bits, top_5_kmers
+  elapsed_s   : 0.025 -> 0.023  (allowed to differ)
+  peak_rss_mb : 15.3 -> 15.5  (allowed to differ)
+RESULT: IDENTICAL SCIENCE
+```
+
+**What just happened?** You confirmed three separate things: only two lines changed, the scheduler ran the job under the new request (`ReqMem 128M`, `Timelimit 00:02:00`), and all eight science fields of the result are identical. Timing and memory are allowed to vary from run to run; counts are not.
+
+::: {.callout-tip title="Checkpoint: Stages 3 and 4 are done when"}
+1. The `diff` shows exactly the two lines above.
+2. `sacct` shows `COMPLETED`, `0:0`, `128M`, `00:02:00` for the new job.
+3. The comparison ends with `RESULT: IDENTICAL SCIENCE`.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: adjusting and verifying"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| The diff shows other changed lines | The agent edited more than asked. | `cp jobs/smoke.baseline.sbatch jobs/smoke.sbatch`, then tell it: *"Change only --mem and --time."* |
+| The agent chose something other than `128M` and `00:02:00` | It skipped the floors, or rounded differently. | Ask it to show the arithmetic against the rule. Do not approve until it matches Step 1. |
+| `State` is `OUT_OF_MEMORY` | The request is below what the task needs. Not expected with 128M here. | Check `--mem` in the script. If it really says 128M, raise a red sticky note. |
+| `RESULT: SCIENCE CHANGED` | The two files are from different samples or settings. | Stop. Check that both files have `"sample_id": "sample_001"` and `"k": 6`. |
+| The compare passes but you doubt the job ran | The shard could be the old one. | `ls -l "$SCRATCH/kmer_shards/shard_0001.json"`: its time should be after the new submission. The new job's log names it too. |
+:::
+
+::: {.callout-note collapse="true" title="Fell behind? Catch up without the agent"}
+`bash scripts/catch_up.sh adjust` runs Episodes 4 to 6 with plain commands and ends with the same comparison.
+:::
+
+### Step 4 (7 min): What does this request mean for the other 99 samples?
+
+*Why:* you verified one task. You are about to launch a hundred with the same request.
+
+::: {.callout-important title="Predict, with your neighbour"}
+Look again at the size classes from Episode 4:
+
+```bash
+cut -f4 "$SCRATCH/fastq_data/manifest.tsv" | sort | uniq -c
+```
+
+The request is now 128 MB. `sample_001` is one of the small samples, under 100 KB. Six samples are 46 MB each.
+
+1. What do you expect to happen to those six tasks?
+2. You could avoid it by sizing every task for the largest sample. What would that cost the other 94?
+:::
+
+::: {.callout-tip collapse="true" title="Discussion"}
+1. The worker reads a whole file into memory before counting. A 46 MB file will not fit in 128 MB together with everything built from it. Expect the scheduler to kill those tasks.
+2. Sizing all 100 tasks for the biggest one means 94 tasks reserve many times what they use. That is the over-asking you just fixed, multiplied by 94.
+
+There is a third option, a pattern that workflow tools such as Nextflow support directly: **size for the typical task, and retry the few that fail with more**, a bounded number of times. It needs somebody to watch for failures, tell memory failures from broken inputs, resubmit only the right tasks, and stop. That is a loop. In Episode 8 your agent runs it.
+
+So we will go ahead with 128 MB on purpose, and see what happens.
+:::
+
+### Live Demo 2 (12 min, 12:48 – 13:00): The same four stages where the queue is real
+
+Watch the instructors run Deploy, Analyze, Adjust and Verify on `isc-slurm-prod-demo`, with the same prompts. Three things look different from the sandbox, and are worth noticing:
+
+- the smoke job sits in `squeue` as `PD` and `CF` while a node boots, so the agent's polite waiting actually has something to wait for;
+- whether `sacct` shows any `MaxRSS` at all for the sub-second task, the trap from Episode 5;
+- before clicking approve, the room reads the diff aloud.
+
+The instructors then submit a larger sweep that will run over lunch. You will meet its failures in Episode 8.
+
+## 3. Visual / Analytical Check
+
+One task, three numbers per resource. Each block of the memory bars is 30 MB:
+
+```text
+baseline request     ████████████████████████████████████████████████████████████████████  2048 MB
+right-sized request  ████▎                                                                  128 MB
+measured use         ▌                                                                       15 MB
+```
+
+| | Baseline | Right-sized | Measured |
+|:--|--:|--:|--:|
+| Memory | 2,048 MB | 128 MB | about 15 MB |
+| Time | 900 s | 120 s | under 1 s |
+| Science fields | reference | identical | |
+
+What to look for: the right-sized request still leaves about 8 times headroom over what the task used. That headroom is the floor doing its job.
+
+What might mislead: "measured" is one small sample. Look at where `sample_012` (and the other five jumbo samples) will land relative to your new `128 MB` line after lunch:
+
+![Memory comparison on a logarithmic axis: 2,048 MB baseline guess, 128 MB right-sized request (8.4x headroom over 15.3 MB small samples), and the hidden 170.4 MB peak of the six jumbo samples waiting in Episode 7.](../assets/figures/fig10_rightsizing_cliff.png){fig-alt="Horizontal log-scale bar chart comparing four memory values: 2,048 MB baseline guess, 128 MB right-sized floor, 15.3 MB small task peak fitting inside 128 MB, and 170.4 MB jumbo task peak crossing past the 128 MB dashed limit."}
+
+## 4. Play & Extend
+
+- **Shrink the prompt further:** if you moved the two-line right-sizing formula into `.agents/skills/slurm-job-array/SKILL.md`, how short could the Step 2 prompt become without losing any of the five prompt parts from Episode 1? Draft your four-line version in notes.
+- Ask the agent to reason, not to run: *"Without running anything: task 12 is a 46 MB jumbo sample. With the request now in jobs/smoke.sbatch, what do you expect to happen to it, and what one-task test would settle the question?"* Does it suggest a test on the largest input? Hold on to its answer for Episode 8.
+- Change the rule and redo Step 1 by hand: what would `--mem` be with a 4× factor and no floor? Would you submit that?
+- PBS at home? The same two lines are `#PBS -l select=1:ncpus=1:mem=128mb` and `#PBS -l walltime=00:02:00`.
+
+::: {.callout-tip title="Key points"}
+- Turn measurements into requests by an explicit rule with headroom and floors, so that anyone can check the arithmetic.
+- Keep a baseline before every change: of the result and of the script.
+- One kind of change per cycle, shown as a diff, followed by a deterministic comparison.
+- A request verified on one small input is verified for small inputs only.
+:::
+
+**Next:** lunch, then [Episode 7: Scale](07-scale.qmd)

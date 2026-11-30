@@ -1,0 +1,180 @@
+---
+title: "Your Scenario: Where You Are, Where You Are Going, What Lies Between"
+---
+
+::: {.callout-note title="At a glance"}
+**Read this first.** Ten minutes, no terminal needed. The instructors give the five-minute version at 09:00, and you can read the rest while your cluster starts in Episode 0.
+
+**Questions**
+
+- What is my starting point: which folder, which files, which routine?
+- What do I want the agent to take over, and what stays mine?
+- What has to be in place before I can hand anything over?
+
+**Objectives**
+
+- Recognize your own batch routine in the six stages of the loop.
+- Say what changes, and what does not, when an agent runs that routine.
+- Name the three safeguards that make handing over the loop safe—fencing commands, grounding in cluster facts, and checking every stage inside a budget—and where each one is built.
+:::
+
+## 1. The Spark & Big Picture
+
+You have an account on a shared cluster, a project folder, and a routine. You edit a job script, submit it, wait, look at what came back, change something, and submit again. It works. It is also slow, because every turn of that wheel needs you.
+
+Today you teach an agent to turn the wheel. An agent, here, is an AI program that works in your terminal: it reads your files, runs commands, looks at what comes back, and decides what to do next. You will not get there by typing "run my analysis". You get there by putting in place, one at a time, the things that make it safe to let go.
+
+Think of handing your car keys to a new driver. The keys take a second. What takes time is everything that has to be true first: a licence, the rules of the road, brakes that work, a route, a fuel budget, and the owner's permission.
+
+*Where the comparison breaks down:* a driver who is unsure slows down. An agent that is unsure keeps going, fluently. That is why most of the list on this page is not about the agent at all. It is about rules, limits and checks that work without it.
+
+## 2. Hands-On Micro-Steps (on paper)
+
+### Step 1: Here is your project
+
+One folder for code, one storage area for data and results. This layout is yours for the whole day:
+
+```text
+~/agents-on-hpc/                 your project folder: you work here, and the agent will start here
+├── labs/pipeline/
+│   ├── kmer_pipeline.py         the analysis: one sample in, one result file out
+│   ├── submit_smoke.sbatch      the job script you were handed, for ONE sample
+│   ├── submit_array.sbatch      the same job for ALL samples
+│   └── check_results.py         tells you whether results are complete and correct
+├── jobs/                        your working copies of job scripts, and your job log    (from Episode 4)
+└── scripts/workshop_env.sh      prepares every new terminal
+
+$SCRATCH/                        storage that the login node and the compute nodes both see
+├── fastq_data/                  100 input samples, and manifest.tsv, the list of them   (from Episode 4)
+├── logs/                        one log file per task
+└── kmer_shards/                 one result file per sample                              (from Episode 4)
+```
+
+**The job to be done.** A collaborator has left 100 sequencing samples in your scratch space, together with the program they ran on a laptop and a job script from their old cluster. You want one result file per sample, and a list of the samples that cannot be processed. No biology is needed: one input file goes in, one small result file comes out.
+
+At home the names differ and the shape is the same: a project folder, an analysis program, a job script, some way of telling that a result is right, and a storage area. The last section of this page asks for yours.
+
+### Step 2: Here is your routine today
+
+By hand, one turn of the wheel for this project looks like this. Do not type it now. You have typed commands like these before, and you will meet every one of them again today.
+
+```bash
+cp labs/pipeline/submit_smoke.sbatch jobs/smoke.sbatch    # Deploy:  start from the script you were given,
+nano jobs/smoke.sbatch                                    #          fix the paths, guess the memory and the time,
+sbatch jobs/smoke.sbatch                                  #          and submit
+squeue -u $USER                                           # Analyze: wait, look, wait, look
+sacct -j 1001 --format=JobID,State,ExitCode,Elapsed       #          finished? how did it end?
+tail $SCRATCH/logs/kmer_smoke-1001_1.out                  #          read the log
+python3 labs/pipeline/check_results.py --tasks 1          #          check the result
+nano jobs/smoke.sbatch                                    # Adjust:  change something
+sbatch jobs/smoke.sbatch                                  # Verify:  run it again, and compare with last time
+                                                          # Scale, Iterate: the same for 100 samples, then for the failures
+```
+
+The workshop gives the turns of this wheel six names. You already do all six:
+
+| Stage | By hand, today | What makes it slow or risky |
+|:--|:--|:--|
+| **1 Deploy** | copy and edit the job script, `sbatch` | paths and limits copied from another cluster |
+| **2 Analyze** | `squeue`, `sacct`, read the log, look at the result | waiting; three places to look; stopping at "exit code 0" |
+| **3 Adjust** | edit the request or the parameters | guessing instead of measuring |
+| **4 Verify** | submit again, compare with last time | the step that gets skipped |
+| **5 Scale** | go from one sample to a hundred | a hundred results that nobody reads one by one |
+| **6 Iterate** | sort the failures, resubmit some, repeat | the same judgement, again and again, late in the day |
+
+[`scripts/catch_up.sh`](scripts/catch_up.sh) is this routine written down as plain commands, from the first one-sample job to the last retry. It is what you would type without an agent, and it is your way back if you fall behind.
+
+::: {.callout-important title="Predict before you read on"}
+Look at the six stages. Which one would you hand to an assistant first? Which part would you never hand over?
+:::
+
+::: {.callout-tip collapse="true" title="One answer"}
+Most people hand over the waiting, the reading of logs and the bookkeeping first: Stages 2 and 6. They are tedious, rule-bound and easy to check.
+
+What you keep is not a stage. It is three decisions that run through all of them: what may be submitted and what it may cost, what "correct" means, and what to do with the samples that cannot be processed. The whole day is built so that those three stay with you.
+:::
+
+### Step 3: Where you are, and where you want to be
+
+| | Today | Where you want to get to |
+|:--|:--|:--|
+| Who types the commands | you | the agent |
+| Who decides what is submitted | you, by typing it | you, by approving each submission, or by signing a budget once |
+| Who waits, reads logs, sorts failures | you | the agent; you read its report |
+| How you know a result is right | you looked | a small program checks it, every time |
+| What you can do at once | one job, your full attention | 100 tasks, with the failures already sorted |
+| Who answers for the outcome | you | you |
+
+The last row does not change. An agent that submits jobs under your account spends your allocation, and your centre will write to you, not to it.
+
+## 3. Visual / Analytical Check: what lies between
+
+Three safeguards have to be in place before the right-hand column is safe. You will put them in place one piece at a time across the morning, then run the loop in the afternoon. Episodes 1 to 3 and 9 show this road strip at the top of the page; Episodes 4 to 8 show the six stages of the loop instead.
+
+::: {.loop-map}
+[Agent]{.stage} [→]{.arrow} [Fence]{.stage} [→]{.arrow} [Facts & procedure]{.stage} [→]{.arrow} [The loop, with checks]{.stage} [→]{.arrow} [Budget]{.stage} [→]{.arrow} [Your centre agrees]{.stage}
+:::
+
+| Safeguard | What goes wrong without it | What you build today | Where |
+|:--|:--|:--|:--|
+| **1. Fence the commands** | Eager workarounds (`chmod 777`, login-node builds, submit loops) hit shared nodes at machine speed. | Ask-first mode, a short house-rules file, and a deterministic **launch gate** that inspects every command before it runs. | [Episodes 1](sessions/01-meet-your-agent.qmd) and [2](sessions/02-guardrails.qmd) |
+| **2. Ground in cluster facts & procedures** | The model guesses partition names, modules and `$HOME` paths from training memory. | Read-only cluster tools that query `sinfo`/`sacct`, plus a step-by-step written procedure. | [Episode 3](sessions/03-grounding.qmd) |
+| **3. Check every stage inside a budget** | Clean exit codes hide truncated outputs, and blind retries burn your allocation. | Independent script/result checkers, a shared job log, a human-signed **loop budget**, and a contract your centre agrees to. | [Episodes 4](sessions/04-deploy.qmd) to [9](sessions/09-contracts-teardown.qmd) |
+
+What to look for: almost none of this is "AI magic". It is ordinary HPC hygiene—written rules, small deterministic scripts that check inputs and outputs, and explicit resource ceilings—that would be just as helpful for a new graduate student joining your group.
+
+What might mislead: setting up the fence and cluster tools (Episodes 1 to 3) is done once per project. Logging jobs, running the result checker, signing a budget, and respecting your centre's policy (Episodes 4 to 9) are habits you repeat on every sweep.
+
+::: {.callout-note collapse="true" title="Full roadmap: all 11 building blocks mapped to episodes"}
+As you move through the day, those three safeguards break down into eleven concrete pieces:
+
+| # | Before you hand over the loop | What you put in place | Where |
+|:--|:--|:--|:--|
+| 1 | An agent exists on the cluster, and you may use it. | Find a site module or install your own; start in ask-first mode. | [Episode 1](sessions/01-meet-your-agent.qmd), [An agent on a shared cluster](agent-on-your-cluster.qmd) |
+| 2 | It inherits your project folder and environment. | `source scripts/workshop_env.sh` before starting the agent. | [Episodes 0](sessions/00-setup.qmd) and 1 |
+| 3 | You state tasks unambiguously. | Five-part task prompts: goal, inputs, limits, stop condition, report. | Episode 1 |
+| 4 | It knows the house rules. | Standing site rules (`AGENTS.md`). | [Episode 2](sessions/02-guardrails.qmd) |
+| 5 | It cannot run dangerous commands, whatever it reads. | Permission lists and a deterministic launch gate. | Episode 2 |
+| 6 | It reads this cluster instead of guessing. | Read-only scheduler tools. | [Episode 3](sessions/03-grounding.qmd) |
+| 7 | It follows your submission procedure, not its own. | On-demand written procedures (skills). | Episode 3 |
+| 8 | You and the agent share one durable record. | Job log (`jobs/loop_log.md`), one row per submission. | [Episode 4](sessions/04-deploy.qmd) |
+| 9 | Every stage has a check independent of the agent. | `audit_job_script.py` and `check_results.py`, run by you. | Episodes 3 to 8; at scale in [Episode 7](sessions/07-scale.qmd) |
+| 10 | Unattended retries have a hard ceiling. | A signed budget file enforced by the launch gate. | [Episode 8](sessions/08-iterate.qmd) |
+| 11 | Your centre allows what you are doing. | Centre policy + a machine-checkable cluster contract. | Episodes 8 and [9](sessions/09-contracts-teardown.qmd) |
+:::
+
+::: {.callout-important title="Check your understanding"}
+Suppose your home cluster already provides a coding agent as an environment module, with the centre's house rules and read-only Slurm tools pre-configured. Which of the three safeguards is still entirely up to you?
+:::
+
+::: {.callout-tip collapse="true" title="Answer"}
+**Safeguard 3—and half of Safeguards 1 and 2.** Even when the centre provides the binary, standing house rules, and cluster inspection tools, *your project* still owns its environment, its five-part prompts, its workflow procedure, its result checker (`check_results.py`), its job log, its retry budget, and whether your specific dataset's sensitivity tier is allowed on that model endpoint.
+:::
+
+## 4. Play & Extend: ten lines to jot down while your cluster boots
+
+Do not stop to fill this out right now—connect to your cluster in [Episode 0](sessions/00-setup.qmd) first! If you deploy your own cloud cluster in Episode 0, you will have a three-minute wait while it boots; jot down answers for a real project of your own then, and bring them back in [Episode 9](sessions/09-contracts-teardown.qmd).
+
+```text
+My project folder:
+My analysis program:
+My job script:
+Where data, logs and results live:
+How I know a result is right:
+What I change most often between runs:
+My smallest and my largest input:
+The scheduler, and the partition or queue I use:
+How sensitive my data is (public, internal, restricted):
+My centre's page about AI agents, or whom I would ask:
+```
+
+If you cannot yet fill in *"how I know a result is right"*, you have already found the highest-value script to write before any agent touches your workflow.
+
+::: {.callout-tip title="Key points"}
+- Your starting point is a project folder and a routine you already run by hand: deploy, analyze, adjust, verify, scale, iterate.
+- The goal is not an agent that decides. It is an agent that types, waits, reads and sorts, while you decide what may run, what counts as correct, and what happens to the exceptions.
+- Three safeguards make that handover safe: fence the commands, ground in cluster facts and procedures, and check every stage inside a budget.
+- You stay answerable for everything that runs under your account.
+:::
+
+**Next:** [Episode 0: Set Up Your Cluster and Workspace](sessions/00-setup.qmd)

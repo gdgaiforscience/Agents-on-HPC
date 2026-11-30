@@ -1,0 +1,89 @@
+---
+blueprint_name: isc27-student-slurm
+
+vars:
+  project_id: ## SET_YOUR_GCP_PROJECT_ID ##
+  deployment_name: isc-slurm-student
+  region: europe-west4
+  zone: europe-west4-a
+  workshop_image:
+    family: slurm-gcp-6-12-hpc-rocky-linux-9
+    project: schedmd-slurm-public
+    # Once the instructor shares the pre-baked workshop image family, switch to:
+    # family: isc27-hpc-agents-rocky9
+    # project: isc27-hpc-agents-host
+
+deployment_groups:
+  - group: primary
+    modules:
+      - id: network
+        source: modules/network/vpc
+        settings:
+          enable_cloud_router: true
+          enable_cloud_nat: true
+
+      # 1 warm low-cost debug node for instant <1s srun / Apptainer / smoke tests
+      - id: debug_nodeset
+        source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+        use: [network]
+        settings:
+          machine_type: e2-standard-2
+          node_count_static: 1
+          node_count_dynamic_max: 0
+          instance_image: $(vars.workshop_image)
+          allow_automatic_updates: false
+
+      # Auto-scaling compute pool (0 -> 4 nodes = max 16 vCPU, fits fresh GCP 24-vCPU quota)
+      # Nodes spin down automatically after 5 minutes idle (cost ~$2.40 per 8-hr day)
+      - id: compute_nodeset
+        source: community/modules/compute/schedmd-slurm-gcp-v6-nodeset
+        use: [network]
+        settings:
+          machine_type: c2d-standard-4
+          node_count_static: 0
+          node_count_dynamic_max: 4
+          instance_image: $(vars.workshop_image)
+          allow_automatic_updates: false
+
+      - id: debug_partition
+        source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+        use: [debug_nodeset]
+        settings:
+          partition_name: debug
+          exclusive: false
+          is_default: true
+
+      - id: compute_partition
+        source: community/modules/compute/schedmd-slurm-gcp-v6-partition
+        use: [compute_nodeset]
+        settings:
+          partition_name: compute
+          exclusive: false
+          is_default: false
+
+      # Private login node (no public IP; attendees connect securely via IAP SSH tunnel)
+      - id: slurm_login
+        source: community/modules/scheduler/schedmd-slurm-gcp-v6-login
+        use: [network]
+        settings:
+          machine_type: e2-standard-4
+          enable_login_public_ips: false
+          instance_image: $(vars.workshop_image)
+
+      # Controller exports /home over NFS without needing a 1 TB Filestore instance.
+      # Note: nothing here creates /scratch; scripts/workshop_env.sh falls back to $HOME/scratch.
+      # See instructor-gcp-setup.qmd, "Three gaps to close before the event".
+      - id: slurm_controller
+        source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
+        use:
+          - network
+          - debug_partition
+          - compute_partition
+          - slurm_login
+        settings:
+          machine_type: e2-standard-4
+          instance_image: $(vars.workshop_image)
+          enable_controller_public_ips: false
+          cloud_parameters:
+            resume_timeout: 300
+            suspend_timeout: 300

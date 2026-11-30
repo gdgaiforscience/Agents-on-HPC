@@ -1,0 +1,160 @@
+---
+title: "Cheat Sheet"
+---
+
+Keep this page open in a spare tab. Everything here is used in the episodes; nothing is new.
+
+## 1. Every new terminal
+
+```bash
+cd ~/agents-on-hpc
+source scripts/workshop_env.sh                    # folder, Python, scheduler, $SCRATCH
+agy --settings agent_settings.json                # agent terminal only
+```
+
+Before Episode 2, Step 3 there is no `agent_settings.json` yet. Until then, start the agent with `agy --settings '{"agentMode": ""}'`.
+
+## 2. The loop on one card
+
+| Stage | The agent does | You check with | Episode |
+|:--|:--|:--|:--|
+| **1 Deploy** | copies the job script, sets the log path, validates, submits one task | `diff`, `audit_job_script.py`, the approval pause | [4](sessions/04-deploy.qmd) |
+| **2 Analyze** | waits politely, reads accounting, log and result | `sacct -X -P`, `check_results.py --tasks 1` | [5](sessions/05-analyze.qmd) |
+| **3 Adjust** | changes `--mem` and `--time` by the rule | your own arithmetic, `diff` | [6](sessions/06-adjust-verify.qmd) |
+| **4 Verify** | reruns, compares with the baseline | `check_results.py --compare` | [6](sessions/06-adjust-verify.qmd) |
+| **5 Scale** | proves one task of the array script, then submits the array | state counts, `check_results.py` | [7](sessions/07-scale.qmd) |
+| **6 Iterate** | classifies failures, retries inside the budget, quarantines bad inputs | `loop_log.md`, `loop_budget.json`, `check_results.py --quarantine` | [8](sessions/08-iterate.qmd) |
+
+The right-sizing rule of Episode 6: `--mem` = 2 × measured peak, rounded up to a power of two, never below 128M. `--time` = 10 × measured run time, rounded up to whole minutes, never below 2 minutes.
+
+## 3. The agent kit: what lives where
+
+| Piece | Install command (from the workshop folder) | Loaded |
+|:--|:--|:--|
+| The agent itself | find it or install it: [Episode 1, Step 1](sessions/01-meet-your-agent.qmd) | start it with `agy --settings agent_settings.json` |
+| Site rules | `cp labs/guardrails/AGENTS.md AGENTS.md` | at every session start |
+| Permission lists | `sed "s#WORKSHOP_ROOT#$WORKSHOP_ROOT#" labs/guardrails/settings.json > agent_settings.json` | when you start the agent with `agy --settings agent_settings.json` |
+| Launch gate | `mkdir -p .agents && cp labs/guardrails/hooks.json .agents/hooks.json` | at session start |
+| Job-array skill | `mkdir -p .agents/skills && cp -r labs/grounding/skills/slurm-job-array .agents/skills/` | on demand |
+| Job-loop skill | `cp -r labs/triage/skills/hpc-job-loop .agents/skills/` | on demand |
+| Loop budget | `cp labs/triage/loop_budget.json .agents/loop_budget.json`, then sign it | read by the gate at every `sbatch` |
+| Cluster tools (MCP) | `agy mcp add -e SCRATCH="$SCRATCH" -e PATH="$PATH" slurm-readonly "$(command -v python3)" "$WORKSHOP_ROOT/labs/grounding/slurm_mcp_server.py"` | at session start |
+
+`bash scripts/catch_up.sh kit` installs the rules, the permission lists, the launch gate and the job-array skill in one go, and keeps any file you already have. The settings file also keeps the agent in its ask-first mode (`"agentMode": ""`); Shift+Tab inside a session shows and changes the mode. Restart the agent (`/exit`, then start it again) after installing anything. Remove the cluster tools at the end of the day with `agy mcp remove slurm-readonly`.
+
+## 4. What the launch gate answers
+
+| Decision | Meaning | Given for |
+|:--|:--|:--|
+| `deny` | never runs | `chmod 777`; `find`, `du`, `ls -R` under `/shared`; keys on the command line; credential folders such as `~/.ssh` and `~/.gemini`; `sbatch` in a loop; `watch squeue` and unbounded polling loops; builds on the login node; arrays over 10 tasks without `%`; shell commands that write under `.agents/`; any `sbatch` outside a signed loop budget |
+| `force_ask` | always pauses for you | `sbatch` when no budget is signed, or when it sits inside `$(...)` or quotes; every `scancel`; output sent with `>`, `>>` or `tee` to a file outside `jobs/` |
+| `ask` | the agent's normal prompt | `srun`, and everything the gate has no rule for |
+| `allow` | runs at once | `sinfo`, `squeue`, `sacct`; `sbatch --test-only`; `sbatch` inside a signed loop budget. In each case only if the gate can read the whole command |
+
+Test it without the agent:
+
+```bash
+echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"sbatch jobs/smoke.sbatch"}}}' \
+  | python3 labs/guardrails/hpc_guard_hook.py
+```
+
+## 5. Scheduler commands used today
+
+```bash
+sinfo                                              # partitions and nodes
+srun --partition=debug <command>                   # run one command on a compute node, wait for it
+sbatch --test-only jobs/x.sbatch                   # ask the scheduler if it would accept; submits nothing
+sbatch --parsable jobs/x.sbatch                    # submit; prints only the job ID
+sbatch --array=1 --partition=debug jobs/array.sbatch   # run one task of an array script as a test
+squeue -h -j <id>                                  # still queued or running? empty output = no
+sacct -X -P -j <id> --format=JobID,State,ExitCode,Elapsed,ReqMem,Timelimit   # final state, one line per task
+sacct -X -P -n -j <id> --format=State,ExitCode | sort | uniq -c              # count the states of an array
+sacct -P -j <id> --format=JobID,State,MaxRSS       # sampled memory; only on the .batch lines
+scancel <id>                                       # cancel (the gate always asks)
+```
+
+Deterministic checks:
+
+```bash
+python3 labs/grounding/audit_job_script.py jobs/x.sbatch          # 6 facts about a job script
+python3 labs/pipeline/check_results.py --tasks 1                  # is the result of task 1 valid?
+python3 labs/pipeline/check_results.py --compare A.json B.json    # same science in two results?
+python3 labs/pipeline/check_results.py --quarantine jobs/quarantine.tsv   # every task valid or set aside?
+```
+
+## 6. Job states and exit codes, and what the loop does with them
+
+| `State` | `ExitCode` | What happened | Loop action |
+|:--|:--|:--|:--|
+| `COMPLETED` | `0:0` | The script ended normally. Says nothing about the output. | Check the result. |
+| `OUT_OF_MEMORY` | `0:125` | The task used more than `--mem` and was killed. Log shows `oom_kill`. | Retry only these tasks with `--mem` doubled, once, inside the budget. |
+| `TIMEOUT` | `0:0` | The task ran past `--time` and was killed. | Retry only these tasks with `--time` doubled, once, inside the budget. |
+| `FAILED` | `2:0` | The worker rejected its input (`INPUT_ERROR` in the log). | Quarantine. Never retry. |
+| `FAILED` | `1:0` | The script itself failed, for example an unset variable. | Fix the script or the environment. |
+| `FAILED` | `0:53` | No log file could be opened: the log directory is missing. | `mkdir -p "$SCRATCH/logs"`, then resubmit. |
+| `CANCELLED` | `0:0` | Somebody ran `scancel`. | Ask who and why. |
+| `NODE_FAIL`, `PREEMPTED` | varies | The node died or was reclaimed. Common on cloud and spot nodes. | Retry unchanged. |
+| `PENDING` | | Still waiting. `squeue` shows the reason in brackets. | `(Resources)`, `(Priority)`, `(JobArrayTaskLimit)`: wait. A limit name such as `(PartitionTimeLimit)`: fix the request. |
+
+`sacct` cuts long values and marks the cut with `+` (`OUT_OF_ME+`). Use `-P` whenever a program or an agent reads the output.
+
+## 7. Slurm and PBS side by side
+
+The workshop cluster runs Slurm. PBS differs between products and versions (PBS Professional, OpenPBS, Torque); check `man qsub` at your site.
+
+| Task | Slurm | PBS Professional / OpenPBS |
+|:--|:--|:--|
+| Submit | `sbatch job.sbatch` | `qsub job.pbs` |
+| My jobs in the queue | `squeue -u $USER` | `qstat -u $USER` |
+| One job | `squeue -j <id>` | `qstat <id>` |
+| A finished job | `sacct -j <id>` | `qstat -xf <id>` (needs job history enabled) |
+| Cancel | `scancel <id>` | `qdel <id>` |
+| Queues and nodes | `sinfo` | `qstat -Q`, `pbsnodes -a` |
+| A shell on a compute node | `srun --pty bash` | `qsub -I` |
+| Directive prefix | `#SBATCH` | `#PBS` |
+| Job name | `--job-name=kmer` | `-N kmer` |
+| Queue | `--partition=debug` | `-q debug` |
+| CPUs and memory | `--cpus-per-task=1 --mem=2G` | `-l select=1:ncpus=1:mem=2gb` |
+| Wall time | `--time=00:15:00` | `-l walltime=00:15:00` |
+| Array of 100, 10 at a time | `--array=1-100%10` | `-J 1-100%10` |
+| Task number inside the job | `$SLURM_ARRAY_TASK_ID` | `$PBS_ARRAY_INDEX` |
+| Job ID inside the job | `$SLURM_JOB_ID` | `$PBS_JOBID` |
+| Output file | `--output=<dir>/%x-%A_%a.out` | `-o <dir>/` with `-j oe` |
+| Where the job starts | the directory you submitted from | `$HOME`; add `cd "$PBS_O_WORKDIR"` |
+| Your environment in the job | passed by default | only with `-V` |
+| Exit code of a finished job | `ExitCode` (`code:signal`) | `Exit_status` in `qstat -xf` |
+| Memory used | `MaxRSS` on the `.batch` step | `resources_used.mem` in `qstat -xf` |
+| Queue states | `PD` pending, `R` running, `CG` completing | `Q` queued, `R` running, `E` exiting, `F` finished |
+
+To move the loop to PBS, change the commands named in `AGENTS.md` and in the two skills, and start from [`labs/pipeline/pbs/`](labs/pipeline/pbs/submit_smoke.pbs). The prompts stay the same.
+
+## 8. Bonus module quick reference
+
+```bash
+python3 labs/bonus/openevolve/evaluator.py <program.py>            # score a kernel; no model, no cost
+python3 labs/bonus/reward_hacking/evaluator.py <program.py>        # the hardened two-stage evaluator
+srun --partition=debug --cpus-per-task=2 openevolve-run \
+  labs/bonus/openevolve/initial_program.py labs/bonus/openevolve/evaluator.py \
+  --config labs/bonus/openevolve/config_gemini.yaml --iterations 8 --output "$SCRATCH/openevolve_demo"
+python3 labs/pipeline/kmer_pipeline.py ... --kernel-file <program.py>   # use an evolved kernel in the real worker
+```
+
+| Setting | Hosted model (`config_gemini.yaml`) | Local model (`config_gemma_local.yaml`) |
+|:--|:--|:--|
+| `llm.api_base` | `https://generativelanguage.googleapis.com/v1beta/openai/` | `http://localhost:11434/v1` |
+| `llm.models[0].name` | `gemini-2.5-flash` | `gemma3:4b` |
+| `OPENAI_API_KEY` | your key, from a file only you can read | any placeholder, for example `ollama` |
+
+## 9. The same caps, on typed tool arguments (Google ADK)
+
+```python
+# Attach to the LlmAgent that owns the tool. ADK calls it with exactly these parameter names.
+def triage_policy_guard(tool, args: dict, tool_context):
+    if getattr(tool, "name", "") != "draft_resubmission_sbatch":
+        return None                      # not our tool: let it run
+    if args.get("retry_attempt", 1) > 1 or args.get("mem_gb", 0) > 32:
+        return {"status": "BLOCKED_BY_POLICY", "reason": "Budget cap exceeded."}
+    return None                          # inside the caps: let it run
+```
+
+The full guard is in [`labs/triage/adk_triage_agent.py`](labs/triage/adk_triage_agent.py).

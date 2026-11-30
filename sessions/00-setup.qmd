@@ -1,0 +1,308 @@
+---
+title: "Episode 0: Set Up Your Cluster and Workspace"
+---
+
+::: {.episode-meta}
+<span class="meta-pill meta-pill-blue">Hands-on: 20 min</span>
+<span class="meta-pill meta-pill-yellow">Demo: 5 min</span>
+<span class="meta-pill meta-pill-green">Time: 09:00 – 09:25</span>
+:::
+
+::: {.callout-note title="At a glance"}
+**You need:** a laptop with a browser and a Google account. Nothing is installed yet.
+
+**Questions**
+
+- Why do coding agents strain shared clusters, and why do we practise on a disposable one?
+- Which single command prepares every new terminal for this workshop?
+- How do I know my environment is complete before the first job?
+
+**Objectives**
+
+- Connect to your own Slurm login node (or start the laptop sandbox).
+- Put the workshop folder in place and load its environment with one command.
+- Look at the cluster with `sinfo`, run one command on a compute node with `srun`, and read what your job script asks for.
+- Pass the zero-cost check `scripts/verify_setup.py`.
+:::
+
+## 1. The Spark & Big Picture
+
+In July and August 2026, systems researchers measured what happened when coding agents arrived on a production supercomputer (Harvard FASRC: more than 1,740 nodes, 1,611 users, 7 million jobs; Zheng et al., `arXiv:2609.38723`). The 19.5% of users who ran agents produced 55.8% of all job submissions, typed commands at 20.8 times the human rate, exposed 127 API keys in three weeks, and ran `rm -rf $VAR/` on variables that were not set.
+
+Think of a coding agent on a login node as a very fast new lab member: brilliant, eager, and never shown around the building. It types twenty times faster than you, compiles in the corridor, and reaches for `chmod 777` when a path refuses to open.
+
+*Where the comparison breaks down:* a new colleague gets tired, or reads the email from the sysadmin. An agent keeps going at machine speed until the allocation is empty.
+
+So today nobody practises on a shared machine. Everyone gets a disposable Slurm cluster on Google Cloud (about \$2.40 for the day, because idle compute nodes switch off after five minutes), or a sandbox on their own laptop that behaves the same way for everything we do.
+
+The question for the whole day: **can you hand the routine job loop to an agent, and still be the one in control?**
+
+[Your scenario](../scenario.qmd) sets out the starting point, the destination and what lies between. The instructors open the day with it.
+
+## 2. Hands-On Micro-Steps
+
+### Step 1 (8 min): Connect
+
+*Why:* everything else today happens in a terminal on your login node. Pick the tab that matches the card on your desk.
+
+::: {.panel-tabset}
+
+#### A: My own Google Cloud project
+
+Open [Google Cloud Shell](https://shell.cloud.google.com/) in your browser. It is a terminal that already has `gcloud` and `git`.
+
+```bash
+git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc
+cd ~/agents-on-hpc
+gcloud config get-value project
+```
+
+You should see your project ID, for example `my-project-123`. If you see `(unset)`, run `gcloud config set project YOUR_PROJECT_ID` first.
+
+Now create the cluster. This takes about three and a half minutes; while it boots, jot down the ten project notes at the bottom of [Your scenario](../scenario.qmd).
+
+```bash
+bash gcp/provision_student_cluster.sh
+```
+
+You should see five numbered stages, ending with:
+
+```text
+[5/5] Cluster ready! Connect via IAP tunnel (zero public IP needed):
+  gcloud compute ssh isc-slurm-student-login-001 --project=my-project-123 --zone=europe-west4-a --tunnel-through-iap
+```
+
+Copy the `gcloud compute ssh ...` line it printed and run it. The first connection asks to create an SSH key: press Enter three times. Keep that line: Episode 1 uses it again, for a second terminal.
+
+#### B: A pre-warmed seat
+
+Your card shows a seat number, a project ID and a zone. Open [Google Cloud Shell](https://shell.cloud.google.com/) and run the command below with your own three values (this example is seat 12):
+
+```bash
+gcloud compute ssh isc-slurm-s12-login-001 \
+  --project=WORKSHOP_PROJECT_ID \
+  --zone=europe-west4-a \
+  --tunnel-through-iap
+```
+
+The first connection asks to create an SSH key: press Enter three times. Keep this command: Episode 1 uses it again, for a second terminal.
+
+#### C: Laptop sandbox (no cloud)
+
+Use this if Cloud Shell is blocked for you. You need Linux, macOS or WSL, with Python 3.10 or newer and `git`, and a network connection for these five lines. Afterwards the stand-in scheduler and every check run offline; only the agent itself still needs the network.
+
+```bash
+git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc
+cd ~/agents-on-hpc
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+The sandbox gives you `sbatch`, `squeue`, `sacct`, `sinfo`, `scancel` and `srun` commands that run real job scripts on your laptop and enforce the memory and time you request. It is a stand-in, not Slurm: see the note in Step 3.
+
+:::
+
+::: {.callout-tip title="Checkpoint"}
+Tabs A and B: your prompt now names a machine ending in `login-001`. Tab C: your prompt starts with `(.venv)`.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: connecting"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `ERROR: (gcloud.compute.ssh) ... failed to connect to backend` | The login node is still booting. | Wait 60 seconds and run the same command again. |
+| `Permission denied (publickey)` | Your Google account was not yet granted access to the seat. | Raise a red sticky note; a helper assigns the seat. |
+| `ERROR: No active GCP project found` | Cloud Shell has no project selected. | `gcloud config set project YOUR_PROJECT_ID`, then rerun the script. |
+| Quota error during `gcluster deploy` | The project has fewer than 26 vCPUs in the region. | Ask a helper for a pre-warmed seat (tab B). |
+:::
+
+### Step 2 (4 min): Put the workshop folder in place and load the environment
+
+*Why:* every command in every episode is typed from the workshop folder, with the same variables set. One file does that.
+
+On a workshop cluster (tabs A and B), the first line copies the folder that is baked into the image. On a laptop (tab C) you already cloned it, so the first line does nothing.
+
+```bash
+[ -d ~/agents-on-hpc ] || cp -r /opt/hpc-agents-workshop ~/agents-on-hpc
+cd ~/agents-on-hpc
+source scripts/workshop_env.sh
+```
+
+You should see four lines:
+
+::: {.panel-tabset}
+
+#### Workshop cluster
+
+```text
+Workshop root : /home/alice/agents-on-hpc
+Scheduler     : slurm (/usr/local/bin/sbatch)
+Python        : /opt/conda/envs/hpc-agents/bin/python3 (Python 3.12.13)
+SCRATCH       : /scratch/alice
+```
+
+#### Laptop sandbox
+
+```text
+Workshop root : /home/alice/agents-on-hpc
+Scheduler     : sandbox (/home/alice/agents-on-hpc/hpc_sandbox/bin/sbatch)
+Python        : /home/alice/agents-on-hpc/.venv/bin/python3 (Python 3.12.13)
+SCRATCH       : /tmp/hpc_sandbox_alice/scratch
+```
+
+:::
+
+**What just happened?** The script found the workshop folder, activated the Python environment, decided which scheduler you have (`slurm` or `sandbox`), and set `$SCRATCH`: the one directory where job data, logs and results will live. It changed nothing outside this terminal.
+
+::: {.callout-important title="The one habit to keep all day"}
+Every new terminal starts with these two lines. If a command is "not found" later, this is almost always why.
+
+```bash
+cd ~/agents-on-hpc
+source scripts/workshop_env.sh
+```
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: environment"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `cp: cannot stat '/opt/hpc-agents-workshop'`, then `cd: ... No such file or directory` | The image has no baked copy. | `git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc`, then run the three lines again. |
+| `!! /scratch/alice is not writable. Falling back to $HOME/scratch` | The cluster has no `/scratch` mount. | Tell a helper. You can continue: the fallback is shared with the compute nodes. |
+| `Scheduler : sandbox` on a workshop cluster | Slurm is not on your `PATH`. | Log out and in again, then source the file again. |
+:::
+
+### Step 3 (4 min): Look at the cluster, and at your job script
+
+*Why:* you are about to ask an agent to use this cluster. Look at it yourself first, so you can tell a correct answer from a guess.
+
+```bash
+sinfo
+```
+
+```text
+PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+debug*       up      30:00      1   idle debug-0
+compute      up    4:00:00      4  idle~ compute-[0-3]
+```
+
+Two partitions. `debug` (the `*` marks the default) has one node that is always on, for jobs of up to 30 minutes. `compute` has four nodes for up to 4 hours; `idle~` means they are switched off until a job needs them. Node names are longer on the cloud cluster.
+
+Now run one command on a compute node:
+
+```bash
+srun --partition=debug hostname
+```
+
+On a workshop cluster this prints the name of the debug node, not of your login node: `srun` ran `hostname` over there and brought the answer back. In the sandbox it prints your laptop's name.
+
+::: {.callout-important title="Predict before you read on"}
+Why keep one `debug` node switched on all day, but let all four `compute` nodes switch off? What do you expect to happen in the first minute after you submit a job to `compute`?
+:::
+
+::: {.callout-tip collapse="true" title="Answer"}
+- A warm `debug` node answers in about a second, so nobody is tempted to "just quickly" test on the login node.
+- A cold `compute` node takes a minute or two to boot. Your first job there sits in the queue as pending while it does. That wait is normal, and it is what keeps the day at about \$2.40.
+:::
+
+::: {.callout-note collapse="true" title="If you are in the laptop sandbox: what is different?"}
+The sandbox runs your job scripts for real, with the memory and time limits you ask for, and its `sacct`, `squeue` and `sinfo` print in Slurm's formats. Two differences matter today:
+
+1. `sbatch` runs the job to completion before it returns. On a real cluster it returns at once and the job runs in the background. So in the sandbox `squeue` is usually already empty when you look.
+2. There is one "node": your laptop. Nothing boots or switches off.
+
+`sbatch --version` tells you which one you are talking to.
+:::
+
+That was the cluster. Now the other half of [your scenario](../scenario.qmd): the job script that came with the project.
+
+```bash
+grep "^#SBATCH" labs/pipeline/submit_smoke.sbatch
+```
+
+```text
+#SBATCH --job-name=kmer_smoke
+#SBATCH --partition=debug
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=2G
+#SBATCH --time=00:15:00
+#SBATCH --array=1
+#SBATCH --output=/scratch/%u/logs/%x-%A_%a.out
+```
+
+It asks for the `debug` partition you just saw, 2 GB of memory and 15 minutes. Nobody measured those two numbers. Keep them in mind.
+
+### Step 4 (4 min): Verify everything, at zero cost
+
+```bash
+python3 scripts/verify_setup.py
+```
+
+```text
+====================================================================
+Agents on HPC (ISC 2027) — Zero-Cost Environment Verification
+====================================================================
+Python version : 3.12.13
+  [OK] numpy          (2.5.1)
+  [OK] matplotlib     (3.10.9)
+  [OK] yaml           (6.0.3)
+  [OK] mcp            (installed)
+  [OK] openevolve     (0.4.1)
+Scheduler      : sandbox stand-in (/home/alice/agents-on-hpc/hpc_sandbox/bin/sbatch)
+  [OK] psutil         (7.2.2)
+SCRATCH        : /tmp/hpc_sandbox_alice/scratch
+  [OK] YAML valid: gcp/student-slurm-cluster.yaml
+  [OK] YAML valid: gcp/instructor-production-cluster.yaml
+  [OK] YAML valid: gcp/workshop-image-packer.yaml
+  [OK] YAML valid: labs/bonus/openevolve/config_gemini.yaml
+  [OK] YAML valid: labs/bonus/openevolve/config_gemma_local.yaml
+  [OK] YAML valid: labs/bonus/reward_hacking/config.yaml
+  [OK] YAML valid: labs/contracts/contract_template.yaml
+  [OK] Guardrails: PreToolUse launch gate
+  [OK] Grounding: read-only Slurm MCP server
+  [OK] Pipeline: sbatch --test-only accepts submit_smoke.sbatch
+  [OK] Triage: ADK before_tool_callback policy guard
+  [OK] Contracts: validator (6/6 attacks blocked)
+  [OK] Bonus: cascade evaluator (cheat=0.0, solution=0.9554)
+
+All required checks passed! You are ready for Episode 1.
+```
+
+Version numbers and the last score will differ slightly. On a workshop cluster the `Scheduler` line says `real Slurm`, and there is no `psutil` line under it: only the stand-in scheduler needs that package.
+
+**What just happened?** The script imported each package, asked which scheduler is active, parsed every configuration file, and ran one deterministic check per lab. Do not worry about unfamiliar names in the last six lines (`PreToolUse`, `MCP`, `ADK`, `openevolve`, `cascade evaluator`): the script is simply checking that later lab files are on disk, and we will introduce every one of those terms from scratch when its episode arrives. No model was called and no job was submitted, so it costs nothing and you can rerun it whenever something feels off.
+
+::: {.callout-tip title="Checkpoint: do not continue without this"}
+The last line reads `All required checks passed! You are ready for Episode 1.` Put up your **green** sticky note. If any line fails, put up the **red** one: a helper will come to you.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: verification"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `ModuleNotFoundError: No module named 'yaml'` (or another package) | The Python environment is not active. | `source scripts/workshop_env.sh`. On a laptop, also check that `pip install -r requirements.txt` finished. |
+| The same error on a workshop cluster, even after sourcing | The cluster was built without the workshop image, so it has no Python environment. | Raise a red sticky note. A helper moves you to a pre-warmed seat or to the laptop sandbox. |
+| `Scheduler : NOT FOUND` | This terminal has not loaded the environment. | `source scripts/workshop_env.sh`, then rerun. |
+| `AssertionError: SCRATCH is not set` | Same cause. | Same fix. |
+:::
+
+## 3. Visual / Analytical Check
+
+Panel A is the reason for today: a small share of users (`19.5%`, marked by the dashed baseline) produced `55.8%` of all job submissions—nearly three times the per-user average. Panel B shows *why*: at `20.8×` the human shell command rate, both routine progress and ordinary mistakes happen at machine speed.
+
+![Production cluster telemetry from Harvard FASRC (Zheng et al., arXiv:2609.38723). Left: 19.5% of users running agents drive 55.8% of job submissions and 42.7% of GPU-hours. Right: 20.8x relative command velocity alongside recorded credential leaks and unset-variable deletions.](../assets/figures/fig01_cluster_telemetry.png){fig-alt="Two-panel chart of Harvard FASRC 2026 telemetry. Panel A compares 19.5% active agent users against 29.1% CPU core-hours, 42.7% GPU-hours, and 55.8% total job submissions, with a dashed vertical line at 19.5%. Panel B compares a 1.0x human command rate against a 20.8x coding agent command rate, noting 127 leaked API keys and unset-variable rm -rf commands."}
+
+What might mislead: this telemetry comes from one large university cluster over two months in 2026, before site rules or launch gates existed there. Concentrating job submissions is not inherently bad—high-throughput science *should* submit arrays—provided the submissions are throttled, grounded and checked. That is what the next three episodes set up.
+
+## 4. Play & Extend
+
+- Open [`hpc_sandbox/cluster_sim.py`](../hpc_sandbox/cluster_sim.py) and find `PARTITIONS`. Which numbers there did `sinfo` just show you?
+- Run `sinfo -o "%P|%a|%l|%D|%c|%m"`. The letters after `%` choose columns: partition, availability, time limit, nodes, CPUs per node, memory per node in MB. Agents use this form because it is easy to parse.
+- Run `sbatch --version`. What does it tell you about where your jobs will run?
+
+::: {.callout-tip title="Key points"}
+- Agents multiply command rates; that is why we practise on a disposable cluster or a sandbox.
+- `source scripts/workshop_env.sh` in every new terminal sets the folder, Python, the scheduler and `$SCRATCH`.
+- `debug` is small and always on, for tests. `compute` is bigger and boots on demand, for real work.
+- `verify_setup.py` is free and deterministic. Rerun it whenever you are unsure of your environment.
+:::
+
+**Next:** [Episode 1: Meet Your Agent](01-meet-your-agent.qmd)

@@ -1,0 +1,106 @@
+project:
+  type: website
+  output-dir: _site
+  render:
+    - "*.qmd"
+    - "sessions/*.qmd"
+    - "bonus/*.qmd"
+  resources:
+    - styles.css
+    - assets/**
+    - gcp/**
+    - hpc_sandbox/**
+    - labs/**
+    - scripts/**
+
+website:
+  title: "Agents on HPC (ISC 2027)"
+  description: "Full-day hands-on ISC 2027 tutorial: get a coding agent to deploy, analyze, adjust, verify, scale and iterate a batch workflow on a Slurm cluster, safely."
+  navbar:
+    background: "#174EA6"
+    foreground: "#FFFFFF"
+    left:
+      - href: index.qmd
+        text: Overview
+      - href: sessions/00-setup.qmd
+        text: "Start: Episode 0"
+      - href: prompts.qmd
+        text: Prompt Library
+      - href: reference.qmd
+        text: Cheat Sheet
+      - href: troubleshooting.qmd
+        text: Troubleshooting
+      - text: "Instructors"
+        menu:
+          - href: instructor-notes.qmd
+            text: "Pacing & Live Demos"
+          - href: instructor-gcp-setup.qmd
+            text: "GCP Cluster Setup"
+  sidebar:
+    style: docked
+    search: true
+    collapse-level: 2
+    contents:
+      - href: index.qmd
+        text: Overview
+      - section: "Get ready"
+        contents:
+          - href: scenario.qmd
+            text: "Your scenario"
+          - href: sessions/00-setup.qmd
+            text: "0. Set up"
+          - href: sessions/01-meet-your-agent.qmd
+            text: "1. Meet your agent"
+          - href: sessions/02-guardrails.qmd
+            text: "2. Fence the agent"
+          - href: sessions/03-grounding.qmd
+            text: "3. Ground the agent"
+      - section: "The loop"
+        contents:
+          - href: sessions/04-deploy.qmd
+            text: "4. Deploy"
+          - href: sessions/05-analyze.qmd
+            text: "5. Analyze"
+          - href: sessions/06-adjust-verify.qmd
+            text: "6. Adjust & Verify"
+          - href: sessions/07-scale.qmd
+            text: "7. Scale"
+          - href: sessions/08-iterate.qmd
+            text: "8. Iterate"
+      - section: "Take it home"
+        contents:
+          - href: sessions/09-contracts-teardown.qmd
+            text: "9. Contract & teardown"
+          - href: agent-on-your-cluster.qmd
+            text: "An agent on your cluster"
+      - section: "Extension: optimize the code"
+        contents:
+          - href: bonus/index.qmd
+            text: "Why and when"
+          - href: bonus/01-evolve-the-kernel.qmd
+            text: "B1. Evolve the kernel"
+          - href: bonus/02-harden-the-evaluator.qmd
+            text: "B2. Harden the evaluator"
+      - section: "Reference"
+        contents:
+          - href: prompts.qmd
+            text: "Prompt library"
+          - href: reference.qmd
+            text: "Cheat sheet"
+          - href: troubleshooting.qmd
+            text: "Troubleshooting"
+  page-navigation: true
+  page-footer:
+    left: "Agents on HPC — ISC 2027 Tutorial"
+    right: "MIT-licensed teaching materials"
+
+format:
+  html:
+    css: styles.css
+    toc: true
+    toc-depth: 3
+    code-overflow: wrap
+    code-copy: true
+    highlight-style: github
+    theme:
+      light: [flatly, custom.scss]

@@ -1,0 +1,67 @@
+/*-- scss:defaults --*/
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=Roboto+Mono:wght@400;500&display=swap');
+
+$font-family-sans-serif: "Google Sans", "Roboto", -apple-system, BlinkMacSystemFont, sans-serif !default;
+$font-family-monospace: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace !default;
+
+// Google News Partner Marketing Hub Light Color Palette (WCAG 2.2 AA Compliant)
+$primary: #174EA6 !default;
+$secondary: #5F6368 !default;
+$success: #0D652D !default;
+$info: #4285F4 !default;
+$warning: #E37400 !default;
+$danger: #A50E0E !default;
+$light: #F1F3F4 !default;
+$dark: #202124 !default;
+
+$body-bg: #FFFFFF !default;
+$body-color: #202124 !default;
+$link-color: #174EA6 !default;
+$link-hover-color: #0D3880 !default;
+$border-color: #DADCE0 !default;
+
+$navbar-bg: #174EA6 !default;
+$navbar-fg: #FFFFFF !default;
+$navbar-hl: #FEEFC3 !default;
+
+/*-- scss:rules --*/
+h1, h2, h3, h4 {
+  color: #202124;
+  font-weight: 600;
+}
+
+h1 {
+  border-bottom: 2px solid #D2E3FC;
+  padding-bottom: 0.4rem;
+  margin-bottom: 1.2rem;
+}
+
+a {
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.navbar .navbar-brand,
+.navbar .nav-link {
+  color: #FFFFFF !important;
+  font-weight: 500;
+}
+
+.navbar .nav-link:hover,
+.navbar .nav-link.active {
+  color: #FEEFC3 !important;
+}
+
+.dropdown-menu {
+  background-color: #FFFFFF;
+  border: 1px solid #DADCE0;
+}
+
+.dropdown-item {
+  color: #202124 !important;
+}
+
+.dropdown-item:hover {
+  background-color: #D2E3FC !important;
+  color: #174EA6 !important;
+}

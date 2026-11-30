@@ -1,0 +1,31 @@
+# Sovereign / Restricted-Data HPC Config: 2-line swap to local open-weight Gemma!
+max_iterations: 15
+checkpoint_interval: 5
+random_seed: 42
+
+llm:
+  api_base: "http://localhost:11434/v1"
+  models:
+    - name: "gemma3:4b"
+      weight: 1.0
+  temperature: 0.6
+
+prompt:
+  include_artifacts: true
+  system_message: |
+    You are optimizing a bioinformatics k-mer counting kernel inside an air-gapped HPC cluster.
+    Return bit-exact k-mer counts over valid A/C/G/T windows using single-thread NumPy.
+
+database:
+  population_size: 24
+  num_islands: 3
+  migration_interval: 5
+
+evaluator:
+  timeout: 45
+  enable_artifacts: true
+  cascade_evaluation: false   # this evaluator has one stage; bonus B2 adds a cascade
+  parallel_evaluations: 1
+
+diff_based_evolution: true
+enforce_evolve_blocks: true

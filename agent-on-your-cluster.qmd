@@ -1,0 +1,226 @@
+---
+title: "An Agent on a Shared Cluster: What to Expect, How to Install One, How to Provide One"
+---
+
+In the workshop the cluster is yours alone, so there is nobody to ask. At home that is different. This page answers three questions about a shared cluster:
+
+1. Will I find an agent there, ready to use?
+2. Can I install one myself, and may I?
+3. I run the cluster: how should I provide one?
+
+[Episode 1](sessions/01-meet-your-agent.qmd) practises the first two on the workshop cluster. The third section is for research-computing staff.
+
+::: {.callout-note title="Where these facts come from"}
+Details about the Antigravity CLI (`agy`) were read from the program itself, version 1.5.18: its `--help` output, its release notes (`agy changelog`) and the messages built into it. Statements about HPC centres come from their public pages as of 2026, and scheduler settings from the Slurm documentation. We did not run any of this on a production cluster. Check your own version and your own centre's pages before you rely on a detail.
+:::
+
+## 1. Will I find an agent on my cluster?
+
+Sometimes. In 2026 you can meet three situations, and all three exist at real centres.
+
+| Situation | What it looks like | An example from 2026 |
+|:--|:--|:--|
+| **Provided** | The centre installs agents once, for everyone, as environment modules, with site rules and limits built in. Installing your own copy is not allowed. | The University of Utah CHPC lists Claude Code, Codex, Gemini CLI and OpenCode as modules, and wants to approve MCP servers before use. |
+| **Bring your own, under rules** | Nothing is installed for you. The centre publishes how an agent must behave, and often a rules file to load. | NSF NCAR publishes guidance and an `AGENTS.md` template. Purdue RCAC keeps a cluster-wide `AGENTS.md` on its systems for users to load. |
+| **Undecided, or not allowed** | No page and no module, or a plain "no". | Ask before you install anything. |
+
+So do not expect an agent to be waiting for you, and do not assume that you may bring one. Find out first:
+
+```bash
+for name in agy gemini claude codex; do command -v "$name" || echo "$name: not on my PATH"; done
+module avail 2>&1 | grep -i -E "agy|antigravity|gemini|claude|codex|opencode" || echo "no agent modules in view"
+```
+
+Two traps with modules. On clusters that use Lmod with a module hierarchy, `module avail` shows only what can be loaded right now; `module spider agy` searches everything. And a name can mislead: `gemini` is also the name of a genomics package. Run `module whatis <name>` before you load a hit.
+
+Then search your centre's documentation for "agent" and for "AI". If you find nothing, write to the help desk. A question that gets a useful answer:
+
+> I would like to use a coding agent (name and version) on (cluster) for (project). Is that permitted? Is one provided as a module? Where may it run? Which model services are approved for my data? Must I approve every command and every job submission myself?
+
+The last question matters more than it looks. Several centres require exactly that; see the callout at the start of [Episode 8](sessions/08-iterate.qmd).
+
+## 2. Can I install one myself?
+
+Technically, usually yes. Whether you may is your centre's decision, so settle section 1 first.
+
+Know one thing before you decide. **An agent sends what it reads to the company that runs its model:** code, logs, file names, samples of your data. That is how it works, not a fault. Whether your data may leave the cluster that way is a question for your centre and for the owner of the data. Episode 9 calls it the data tier.
+
+The Antigravity CLI is one program file that installs into your home directory. It needs no administrator rights. Four things decide whether it will work on a login node:
+
+| It needs | Why | How to check |
+|:--|:--|:--|
+| Linux with glibc 2.26 or newer | The program is a prebuilt binary; we looked at the 64-bit x86 build. Red Hat 7 and its relatives are too old. | `ldd --version` prints the number in its first line. |
+| About 300 MB in your home directory | The program file alone is about 280 MB. Settings and conversation history are added under `~/.gemini`. | Your centre's quota command, or `df -h "$HOME"`. |
+| Outbound HTTPS from the login node | The model does not run on the cluster. The agent reaches several services of its vendor, through a proxy if `HTTPS_PROXY` is set. | The only real test is to start it and sign in. If your centre filters outbound traffic, ask first. |
+| A way to sign in without a browser | Login nodes have none. | See "Signing in" below. |
+
+### Installing, step by step
+
+These are the commands of Episode 1, Step 1.
+
+```bash
+df -h "$HOME"                                                        # 1. room? look at the Avail column
+curl -fsSL https://antigravity.google/cli/install.sh -o ~/agy_install.sh
+grep -n -E "https://|PATH|bashrc|profile" ~/agy_install.sh           # 2. what does it download, what does it change?
+bash ~/agy_install.sh                                                # 3. install into your home
+rm ~/agy_install.sh
+```
+
+Start a fresh shell, then check:
+
+```bash
+command -v agy
+agy --version
+```
+
+Three choices in those lines are deliberate:
+
+- *Download, look, then run.* Installers are advertised as one line, `curl ... | bash`. That runs a program from the network that you have not seen, under your account. You will put the same rule into your agent's contract in Episode 9.
+- *Into your home, not into `/tmp`.* On a shared machine other users can write to `/tmp`.
+- *Remove the installer afterwards.* A script that is left lying around gets run again by mistake.
+
+### What the installation leaves in your account
+
+| Path | What it is |
+|:--|:--|
+| the path that `command -v agy` prints (the vendor's instructions name `~/.local/bin/agy`) | the program |
+| `~/.gemini/antigravity-cli/settings.json` | your saved settings, such as the mode |
+| `~/.gemini/antigravity-cli/conversations/` | every conversation you have had, with the code and logs the agent read |
+| `~/.gemini/config/` | things that apply to all your projects: rules, skills, hooks (`hooks.json`), cluster tools (`mcp_config.json`) |
+| your sign-in | in the system keyring, where the machine has one. Where it goes on a login node without one, we did not check; assume it is under `~/.gemini` too. |
+| your shell start-up file | one added `PATH` line |
+
+Treat `~/.gemini` like `~/.ssh`. Close it to other users with `chmod 700 ~/.gemini`, and never copy it into a job.
+
+### Signing in
+
+| Way | How | Suits |
+|:--|:--|:--|
+| Google account | The CLI prints a web address. Open it in the browser on your laptop, sign in, and paste the code it shows back into the terminal. | personal use; nothing secret stays in your environment |
+| API key | See the steps below. | workshops, short-lived keys |
+| Google Cloud credentials | Run `gcloud auth application-default login` as yourself. The CLI uses those credentials when the variable `AGY_ADC_AUTH` is set. | institutional billing |
+
+A warning about the third way. On a machine inside a cloud, "default credentials" can silently mean the machine's own service account, which everybody on that login node shares. Use this way only with credentials that are yours.
+
+**If you use an API key,** keep it out of your shell and out of your jobs:
+
+```bash
+read -rsp "Paste your API key, then press Enter: " KEY && echo
+( umask 077; printf '%s\n' "$KEY" > ~/.agy_key )
+unset KEY
+GEMINI_API_KEY="$(cat ~/.agy_key)" agy --settings '{"agentMode": "", "modelProvider": "gemini"}'
+```
+
+The first three lines put the key into a file that only you can read, without showing it on screen or in your shell history. The last line hands it to the agent and to nothing else in that terminal. From Episode 2 on, add the line `"modelProvider": "gemini",` to `agent_settings.json` and keep the `GEMINI_API_KEY=...` prefix in front of `agy`.
+
+Then ask the agent once to run `env | grep -c GEMINI_API_KEY`. If it answers `1`, every command the agent starts can see the key, and Slurm copies the environment of `sbatch` into the job by default. On a shared cluster, that is a reason to prefer the account sign-in.
+
+### Three habits for a shared machine
+
+- **Start it in a mode that asks first.** Left alone, this CLI starts in Auto mode, which its release notes describe as one that "approves file edits and safe commands without asking". Start it with `agy --settings '{"agentMode": ""}'`, as Episode 1 does, and choose Default under Agent Mode in `/config` to make that permanent. Some centres prohibit auto-approving modes.
+- **Know how it updates.** `agy update` updates it when you choose. It also updates itself in the background. The program reads a variable named `AGY_CLI_DISABLE_AUTO_UPDATE`; we know the name, not the value it expects. Updates carry security fixes, so do not switch them off without a plan to update by hand.
+- **Run it where your centre says.** Usually that is a login node, because the agent needs the network and compute nodes often have none. Its heavy work then goes through the scheduler, as rule 1 of the site rules says. Some centres want agent commands on compute nodes instead; NCShare's policy is one. Either way the agent itself is a light process. What loads a login node is what it runs.
+
+### Other agents, and removing this one
+
+Several other agents (Claude Code, Codex, Gemini CLI) are installed with `npm` and need Node.js, which most clusters offer as a module. The four requirements above are the same.
+
+To remove the Antigravity CLI:
+
+```bash
+agy mcp remove slurm-readonly      # tools you registered, if any
+rm "$(command -v agy)"             # the program file, and nothing else in that folder
+```
+
+Then delete the `PATH` line that the installer added to your shell start-up file. `~/.gemini/antigravity-cli` holds this CLI's settings and conversations; delete it if you want them gone. Leave the rest of `~/.gemini` alone if other tools of yours use it.
+
+## 3. I run the cluster: how should I provide one?
+
+This section is for research-computing staff. It is a pattern, assembled from what centres have published and from what the CLI supports. Treat it as a starting list, not as a tested recipe.
+
+Who does what, once an agent is on a shared cluster:
+
+| | The user | The centre |
+|:--|:--|:--|
+| Installs the program | in their home, if allowed | once, as a module, in versions it manages |
+| Writes the rules | `AGENTS.md` in each project | a site rules file, and a policy page |
+| Chooses the mode | ask first | sets the default, and says which modes are allowed |
+| Limits the damage | permission lists, a launch gate | scheduler limits, login-node limits |
+| Pays for the model | own account or key | sometimes an institutional agreement, or a model hosted on site |
+| Answers for what the agent does | always | never |
+
+**1. Decide and publish the policy first.** Which agents, where they may run, which model services for which data, whether a human must approve every command and submission, and what happens on a violation. Say in so many words whether auto-approving modes and the flag `--dangerously-skip-permissions` are allowed; users will find both. Users look for this page before anything else. All five centres named in this workshop have one.
+
+**2. Install it once, as a module, and manage its versions.** The CLI is a single file. A small wrapper in front of it gives every new user the site's default settings:
+
+```text
+/opt/agents/
+├── agy/1.5.18/libexec/agy          the vendor's program, owned by root
+├── agy/1.5.18/bin/agy              the wrapper below: this is what users run
+├── site-kit/                       site settings, rules, launch gate, skills, cluster tools
+└── modulefiles/agy/1.5.18.lua
+```
+
+```bash
+#!/bin/bash
+# /opt/agents/agy/1.5.18/bin/agy
+# Give each user the site's default settings once, then start the real program.
+settings="$HOME/.gemini/antigravity-cli/settings.json"
+[ -f "$settings" ] || install -D -m 600 /opt/agents/site-kit/settings.json "$settings"
+exec /opt/agents/agy/1.5.18/libexec/agy "$@"
+```
+
+```lua
+-- /opt/agents/modulefiles/agy/1.5.18.lua
+help([[Antigravity CLI (agy), site installation.
+Site policy: https://hpc.example.org/agents]])
+whatis("Coding agent: Antigravity CLI 1.5.18")
+prepend_path("PATH", "/opt/agents/agy/1.5.18/bin")
+setenv("SITE_AGENT_KIT", "/opt/agents/site-kit")
+if (mode() == "load") then
+  LmodMessage("agy: read the site policy before first use: https://hpc.example.org/agents")
+end
+```
+
+The site settings file holds at least `{"agentMode": ""}`. Without it, a new user's first session starts in Auto mode. Add `/opt/agents/modulefiles` to `MODULEPATH`, and install the tree on every login node. The wrapper sets a default, not a boundary: a user can change the setting afterwards.
+
+Plan for updates. The vendor's release notes list security fixes, so a version frozen for a year is a risk of its own. Install each new version next to the old one, switch the default module on a schedule, and keep the previous one for a while. The built-in updater cannot replace a file owned by root; what it does instead, we did not test.
+
+**3. Use the administrator's settings file for what it can do.** On Linux the CLI reads `/etc/antigravity/admin_settings.json`. According to the release notes it can:
+
+- switch off remote control (`featureControls.remoteControlEnabled`), a feature that lets a user start a background daemon on the login node;
+- switch off the plugin marketplace (`pluginControls.marketplaceDisabled`), or all installed plugins (`pluginControls.pluginsDisabled`, which would also switch off a site kit that you ship as a plugin);
+- send model traffic through your own gateway and proxy, with your certificate authority, and define the list of models.
+
+This file is read by the program. It shapes your installation; it does not stop a user who runs a private copy or a different agent. Take the exact format from the vendor's administrator documentation, and test the file on one machine first: an invalid file blocks sign-in.
+
+**4. Ship a site kit, and make adopting it one command.** The kit is what Episodes 2 and 3 build by hand: a rules file, a launch gate, skills, and read-only cluster tools. Keep it in one root-owned folder. Give users one command that copies it into a project. In this workshop that command is `bash scripts/catch_up.sh kit`, and the kit lives in [`labs/guardrails/`](labs/guardrails/AGENTS.md) and [`labs/grounding/`](labs/grounding/slurm_mcp_server.py). The CLI can also load such a bundle as a plugin: one folder with rules, hooks, skills and tool definitions.
+
+**5. Enforce the real limits where no agent setting reaches: in the scheduler and the operating system.** A user can always start a different agent, or none, and run the same commands. So the limits that protect other users belong here:
+
+- jobs per user that may be queued or running, in a QOS (`MaxSubmitJobsPerUser`, `MaxJobsPerUser`) or on the association (`MaxSubmitJobs`, `MaxJobs`). They take effect only if `AccountingStorageEnforce` includes `limits`;
+- job arrays: `MaxArraySize` caps the highest task index, and `SchedulerParameters=max_array_tasks` the number of tasks;
+- scheduler requests per user (`SlurmctldParameters=rl_enable`, from Slurm 23.02). That covers `squeue` and `sbatch`. `sacct` talks to the accounting daemon, where `MaxQueryTimeRange` limits how far back one query may reach;
+- CPU and memory per user on login nodes, through cgroups;
+- file-count and size quotas;
+- outbound network through a proxy that you can log.
+
+**6. Decide model access and billing.** Each user signs in as themselves. Never put a shared key into a module. On a cluster inside a cloud, do not let agents fall back on the machine's own service account, which everybody on the node shares. Say which model services are approved for which data. For restricted data that means a model hosted on your own systems; Utah CHPC, for example, requires that for its protected environment.
+
+**7. Make agent work visible.** Ask in your site rules that agent-submitted jobs carry a marker, for example `sbatch --comment=agent`, and store job comments in accounting (`AccountingStoreFlags=job_comment`). Then `sacct` can tell you how much of your load comes from agents. Better still, do not depend on the model's cooperation. In our sessions, commands started by the agent had `ANTIGRAVITY_AGENT=1` in their environment. If that holds for your version, a `cli_filter` plugin can set the comment itself.
+
+**8. Test it like an attacker.** Run the five incidents of [`replay_incidents.py`](labs/guardrails/replay_incidents.py) against your launch gate, and your own attack list through [`validate_contract.py`](labs/contracts/validate_contract.py), as attendees do in Episode 9.
+
+## 4. What the workshop cluster does
+
+On the workshop cluster you are the user and the administrator at once. Episode 1 starts by looking for an agent. If your instructors baked one into the cluster image, you find it and load it: the "provided" road. If not, you install a private copy into your home: the "bring your own" road.
+
+Neither road is how your home cluster works until you have read its policy.
+
+::: {.callout-tip title="Key points"}
+- Do not expect an agent to be installed, and do not assume you may install one. Look, read, ask.
+- An agent sends what it reads to its model provider. Settle that for your data before anything else.
+- This CLI is one file in your home directory. It needs a recent Linux, disk space, outbound network, and a sign-in that works without a browser.
+- On a shared machine: read an installer before you run it, start the agent in a mode that asks first, and close `~/.gemini` to other users.
+- A centre provides an agent as a module with site defaults and a published policy, manages its versions, and enforces the limits that matter in the scheduler.
+:::

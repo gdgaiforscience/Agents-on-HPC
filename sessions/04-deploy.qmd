@@ -1,0 +1,358 @@
+---
+title: "Episode 4: Deploy — Submit a Baseline Job"
+---
+
+::: {.loop-map}
+[1 Deploy]{.stage .here} [→]{.arrow} [2 Analyze]{.stage} [→]{.arrow} [3 Adjust]{.stage} [→]{.arrow} [4 Verify]{.stage} [→]{.arrow} [5 Scale]{.stage} [→]{.arrow} [6 Iterate]{.stage}
+:::
+
+::: {.episode-meta}
+<span class="meta-pill meta-pill-stage">Loop stage 1 of 6</span>
+<span class="meta-pill meta-pill-blue">Hands-on: 25 min</span>
+<span class="meta-pill meta-pill-yellow">Demo: 0 min</span>
+<span class="meta-pill meta-pill-green">Time: 11:30 – 11:55</span>
+:::
+
+::: {.callout-note title="At a glance"}
+**You need:** the agent kit from Episodes 2 and 3 (`ls AGENTS.md agent_settings.json .agents/hooks.json .agents/skills/slurm-job-array/SKILL.md` lists four files). Missing something? `bash scripts/catch_up.sh kit` installs the files. Lab kit: [`labs/pipeline/`](../labs/pipeline/kmer_pipeline.py).
+
+**Questions**
+
+- What is a sensible first job for a new workflow on a cluster?
+- What exactly do I look at before I approve an agent's submission?
+- How do the agent and I keep track of what was submitted?
+
+**Objectives**
+
+- Generate the 100-sample dataset on a compute node and look at what is in it.
+- Read the baseline job script line by line.
+- Have the agent adapt, validate and submit it, and approve the submission yourself.
+- Confirm the submission from the job log and the script, not from the agent's summary.
+:::
+
+## 1. The Spark & Big Picture
+
+A collaborator has dropped 100 marine metagenomics samples on your cluster, together with the script they ran on their laptop and a job script that "worked on our old cluster". You want k-mer profiles for all 100. You have an agent, a fence around it, and a cluster it can see.
+
+The temptation is to say "run it on all 100". The loop you are about to walk, once by hand-holding the agent and then letting it go, starts smaller:
+
+| Stage | What happens | Episode |
+|:--|:--|:--|
+| **1 Deploy** | Submit one small baseline job. | this one |
+| **2 Analyze** | Watch it, read its log, parse its output. | 5 |
+| **3 Adjust** | Change the request, based on what was measured. | 6 |
+| **4 Verify** | Run again; prove the result did not change. | 6 |
+| **5 Scale** | Go from one task to a throttled array of 100. | 7 |
+| **6 Iterate** | Let the agent repeat stages 2 to 4 on the failures, inside a budget. | 8 |
+
+The first job is called a smoke test, after the hardware habit of switching a new board on and watching for smoke. It is not for science. It is for finding out.
+
+*Where the comparison breaks down:* no smoke does not mean the board works. A job that exits cleanly has told you very little, which is why Stage 2 exists.
+
+## 2. Hands-On Micro-Steps
+
+### Step 1 (6 min): Generate the dataset, on a compute node
+
+*Why:* you need data to run on, and generating 285 MB of it is compute. Rule 1 of your own `AGENTS.md` says compute does not happen on the login node, so it goes through `srun`.
+
+In your **check terminal** (this takes 30 to 60 seconds):
+
+```bash
+srun --partition=debug python3 labs/pipeline/generate_fastq_dataset.py --output-dir "$SCRATCH/fastq_data"
+```
+
+```text
+Generated 100 FASTQ files (285 MB) + manifest at /scratch/alice/fastq_data/manifest.tsv
+```
+
+Look at what you were given:
+
+```bash
+head -n 4 "$SCRATCH/fastq_data/manifest.tsv"
+cut -f4 "$SCRATCH/fastq_data/manifest.tsv" | sort | uniq -c
+ls -lhS "$SCRATCH/fastq_data" | head -n 9
+```
+
+```text
+task_id	sample_id	fastq_path	size_class
+1	sample_001	/scratch/alice/fastq_data/sample_001.fastq	normal
+2	sample_002	/scratch/alice/fastq_data/sample_002.fastq	normal
+3	sample_003	/scratch/alice/fastq_data/sample_003.fastq	normal
+      6 jumbo
+      3 long_read
+     91 normal
+      1 size_class
+total 285M
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_012.fastq
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_029.fastq
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_047.fastq
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_063.fastq
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_078.fastq
+-rw-r--r-- 1 alice alice  46M Nov 27 08:51 sample_094.fastq
+-rw-r--r-- 1 alice alice 1.2M Nov 27 08:51 sample_019.fastq
+-rw-r--r-- 1 alice alice 1.2M Nov 27 08:51 sample_055.fastq
+```
+
+The manifest has one row per sample. The row number is the **task ID**: task 12 processes `sample_012`. According to its last column, your collaborator sent:
+
+- 91 normal samples, most of them 40 to 100 KB;
+- 6 jumbo samples of 46 MB each, about 600 times the size of a normal one;
+- 3 long-read samples of 1.2 MB.
+
+A manifest is a claim, like everything else today. Look at the small end of the listing too:
+
+```bash
+ls -lS "$SCRATCH"/fastq_data/*.fastq | tail -n 4
+```
+
+```text
+-rw-r--r-- 1 alice alice    41515 Nov 27 08:51 /scratch/alice/fastq_data/sample_090.fastq
+-rw-r--r-- 1 alice alice       44 Nov 27 08:51 /scratch/alice/fastq_data/sample_088.fastq
+-rw-r--r-- 1 alice alice       34 Nov 27 08:51 /scratch/alice/fastq_data/sample_042.fastq
+-rw-r--r-- 1 alice alice        0 Nov 27 08:51 /scratch/alice/fastq_data/sample_017.fastq
+```
+
+Three files of 0, 34 and 44 bytes cannot hold a sequencing sample, yet the manifest calls them `normal`. Real datasets arrive like this: a transfer that stopped early, a file that was never written.
+
+::: {.callout-important title="Predict, and keep your answer for after lunch"}
+Of these 100 files, which do you expect to give a job trouble, and what kind of trouble? Write down two groups.
+:::
+
+::: {.callout-note collapse="true" title="FASTQ and k-mers in 90 seconds (no biology needed)"}
+A FASTQ file stores DNA reads, four lines per read: a header starting with `@`, the sequence of letters A, C, G, T (N means "unknown"), a line starting with `+`, and a quality string.
+
+```text
+@sample_001_read_0
+TAAATGGAAAGGTTCCATTACAATACCCAACATAAGTCAAGTTTTCCTACGTGAGGACATGACTATTCATGTAGTGAATGTCGCNACTTAAGGCGCAGTG
++
+IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+```
+
+A k-mer is a window of k letters. With k = 6 there are 4,096 possible windows. The worker [`kmer_pipeline.py`](../labs/pipeline/kmer_pipeline.py) slides a window along every read, counts each 6-mer, and summarizes the counts in one number, the Shannon entropy in bits (at most 12; higher means the 6-mers are more evenly spread). That is all the science you need today. The same shape of problem, many independent inputs through one program, is a parameter sweep in any field.
+:::
+
+**What just happened?** `srun` ran the generator on the debug node and waited for it. The data now lives in `$SCRATCH/fastq_data`, where both the login node and the compute nodes can see it.
+
+::: {.callout-tip title="Checkpoint"}
+The first command printed `Generated 100 FASTQ files (285 MB)`. The size classes count 91 normal, 6 jumbo and 3 long_read, and the three smallest files are 0, 34 and 44 bytes.
+:::
+
+### Step 2 (4 min): Read the baseline job script
+
+*Why:* you are about to let an agent submit this. Know what it asks for.
+
+```bash
+cat labs/pipeline/submit_smoke.sbatch
+```
+
+```text
+#!/bin/bash
+# Baseline smoke test: ONE array task on the warm debug node, before anything is scaled.
+# This is the first-draft request a collaborator would hand you: generous and unmeasured.
+#
+# Slurm reads #SBATCH lines before any shell runs, so they cannot use $SCRATCH: the
+# log path must be written out. In the file name, %x = job name and %A_%a = job_task.
+# Episode 4 points the --output line at your own scratch directory.
+#SBATCH --job-name=kmer_smoke
+#SBATCH --partition=debug
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=2G
+#SBATCH --time=00:15:00
+#SBATCH --array=1
+#SBATCH --output=/scratch/%u/logs/%x-%A_%a.out
+
+set -euo pipefail
+: "${SCRATCH:?Run 'source scripts/workshop_env.sh' before submitting}"
+: "${WORKSHOP_ROOT:?Run 'source scripts/workshop_env.sh' before submitting}"
+
+python3 "$WORKSHOP_ROOT/labs/pipeline/kmer_pipeline.py" \
+  --manifest "$SCRATCH/fastq_data/manifest.tsv" \
+  --output-dir "$SCRATCH/kmer_shards" \
+  --k 6
+```
+
+::: {.panel-tabset}
+
+#### What each line asks for
+
+| Line | Meaning | Who chose the value? |
+|:--|:--|:--|
+| `--partition=debug` | Run on the always-on test node. | Sensible for a test. |
+| `--cpus-per-task=1` | One CPU core. | The worker is single-threaded. |
+| `--mem=2G` | Reserve 2 GB of memory. The job is killed if it uses more. | A guess. |
+| `--time=00:15:00` | Reserve 15 minutes. The job is killed after that. | A guess. |
+| `--array=1` | A job array with a single task, number 1. Slurm sets `SLURM_ARRAY_TASK_ID=1`, and the worker uses it to pick row 1 of the manifest. | Deliberate: the same script will later run tasks 1 to 100. |
+| `--output=...` | Where the task's screen output goes. | Needs your scratch path. |
+
+Two of the six numbers are guesses. Hold that thought until Episode 5.
+
+#### The same job in PBS
+
+If your home cluster runs PBS Professional, the same request looks like this ([`labs/pipeline/pbs/submit_smoke.pbs`](../labs/pipeline/pbs/submit_smoke.pbs)):
+
+| Slurm | PBS Professional | Note |
+|:--|:--|:--|
+| `#SBATCH --job-name=kmer_smoke` | `#PBS -N kmer_smoke` | |
+| `#SBATCH --partition=debug` | `#PBS -q debug` | PBS calls it a queue. |
+| `--cpus-per-task=1` and `--mem=2G` | `#PBS -l select=1:ncpus=1:mem=2gb` | One "chunk" holds CPUs and memory. |
+| `#SBATCH --time=00:15:00` | `#PBS -l walltime=00:15:00` | |
+| `#SBATCH --output=<file>` | `#PBS -o <directory>/` and `#PBS -j oe` | `-j oe` merges errors into the output file. |
+| environment is passed to the job | `#PBS -V` | PBS passes it only if asked. |
+| job starts in the submit directory | `cd "$PBS_O_WORKDIR"` | PBS starts in `$HOME`. |
+| `sbatch file` | `qsub file` | |
+
+The PBS file is a take-home reference. It is syntax-checked but was not run, because the workshop cluster is Slurm.
+
+:::
+
+**What just happened?** Nothing yet. But note the comment in the script: `#SBATCH` lines are read by the scheduler before any shell exists, so `$SCRATCH` cannot appear in them. The log path has to be written out in full, and somebody has to do that for your account. That is the agent's first small job.
+
+### Step 3 (10 min): Deploy, with the agent
+
+*Why:* this is Stage 1. The agent does the typing; you do the deciding.
+
+In your **agent terminal** (start it with `agy --settings agent_settings.json` if it is not running). For this very first submission we spell out each step in the prompt so you can watch every gear turn in the open; in later episodes we will let your `slurm-job-array` skill carry the validation and submission boilerplate for you:
+
+::: {.agent-prompt}
+**Copy this prompt to your agent**
+
+```text
+Goal: submit the baseline smoke job for the k-mer pipeline. One job, one task.
+
+1. Copy labs/pipeline/submit_smoke.sbatch to jobs/smoke.sbatch (create jobs/ if needed).
+2. In the copy, replace only the /scratch/%u prefix of the --output line with the
+   absolute path of my scratch directory (the value of $SCRATCH). Change nothing else.
+3. Make sure the directory $SCRATCH/logs exists.
+4. Validate the script twice:
+     python3 labs/grounding/audit_job_script.py jobs/smoke.sbatch
+     sbatch --test-only jobs/smoke.sbatch
+5. If both pass, submit it: sbatch --parsable jobs/smoke.sbatch
+
+Stop as soon as the job is submitted and logged. Do not wait for it or read its output.
+Report the job ID, the diff between the original and jobs/smoke.sbatch, and the exact sbatch command.
+```
+:::
+
+::: {.prompt-why}
+**Why this prompt is shaped this way**
+
+- *Goal first, with its size: "one job, one task".* If the agent ever proposes more than that, you know it has left the task.
+- *It works on a copy.* The reference script stays untouched, so a `diff` shows exactly what the agent did.
+- *"Replace only ... Change nothing else."* The smallest possible edit. Agents like to improve things; here that would hide what changed.
+- *Two validations before the submission.* One checks your site's facts (the audit); one asks the scheduler itself (`--test-only` submits nothing). Both are already required by your `slurm-job-array` skill—we spell them out in this first prompt so you watch every gear turn once, then let the skill carry the boilerplate in Episodes 6 and 7.
+- *A stop condition.* Without it, a helpful agent waits for the job, reads the output and starts fixing things. That is Stage 2, and you want to see it separately.
+- *The report asks for evidence* (ID, diff, command), not for an opinion.
+:::
+
+**What you should see.** The agent reads the skill, checks `$SCRATCH` and the partitions, copies and edits the file, and runs the two validations. Then it wants to run `sbatch --parsable jobs/smoke.sbatch`, and the launch gate stops for you: this is the `force_ask` from Episode 2. Along the way it may also ask before a small command that changes files, such as `mkdir`. That is its ordinary permission prompt: read the command and allow it once.
+
+::: {.callout-important title="Before you approve: three things to read"}
+1. The command is `sbatch --parsable jobs/smoke.sbatch`: your copy, not something else.
+2. The audit output above it shows `6/6 checks passed`.
+3. `--test-only` printed a line starting with `sbatch: Job` and no error. (The job number in that line is only a preview. Nothing has been submitted yet.)
+
+If all three hold, approve. If not, deny and ask the agent what happened.
+:::
+
+After you approve, the agent reports. This is the report from one of our test runs; yours will be worded differently but must contain the same three things:
+
+```text
+Submitted. Job ID: 1001
+
+Exact command, run from the repository root:
+  sbatch --parsable jobs/smoke.sbatch
+
+Diff (diff -u labs/pipeline/submit_smoke.sbatch jobs/smoke.sbatch):
+  -#SBATCH --output=/scratch/%u/logs/%x-%A_%a.out
+  +#SBATCH --output=/scratch/alice/logs/%x-%A_%a.out
+
+Both checks passed before I submitted: the audit printed "6/6 checks passed", and
+sbatch --test-only reported no error (it would start on debug-0 in partition debug).
+I created jobs/ (it did not exist) and /scratch/alice/logs.
+I have not waited for the job or read its output, so I don't know yet whether it succeeds.
+```
+
+**What just happened?** Your first agent-submitted job is in the queue. The agent followed a procedure it loaded on demand (the skill), obeyed standing rules (it logged the job, as rule 7 requires), and was stopped at the one action that changes the cluster, where you looked and said yes.
+
+### Step 4 (5 min): Confirm it yourself
+
+*Why:* the report is a claim. The log and the diff are evidence.
+
+In your **check terminal**:
+
+```bash
+cat jobs/loop_log.md
+diff labs/pipeline/submit_smoke.sbatch jobs/smoke.sbatch
+```
+
+```text
+| time (UTC) | job ID | script | what it is for / what changed | result |
+|---|---|---|---|---|
+| 2026-11-27 08:57 | 1001 | jobs/smoke.sbatch | Baseline smoke test: one task (--array=1) on debug. Copy of labs/pipeline/submit_smoke.sbatch; only --output changed. | |
+14c14
+< #SBATCH --output=/scratch/%u/logs/%x-%A_%a.out
+---
+> #SBATCH --output=/scratch/alice/logs/%x-%A_%a.out
+```
+
+Store the job ID in a shell variable, so that you can copy the commands of the next episodes unchanged. Use **your** number:
+
+```bash
+JOB=1001
+```
+
+::: {.callout-tip title="Checkpoint: Stage 1 is done when all three are true"}
+1. `jobs/loop_log.md` has one row with your job ID and an empty result cell.
+2. The `diff` shows exactly one changed line, the `--output` line, and the new path starts with your `$SCRATCH`.
+3. `echo $JOB` prints your job ID.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: deploying"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| The diff shows more than one changed line | The agent "improved" the script. | Tell it: *"Restore jobs/smoke.sbatch from the original and change only the --output prefix."* Then compare again. |
+| Audit: `[FAIL] scratch_logs -> output='$SCRATCH/logs/...'` | The agent wrote the variable instead of its value. | Tell it: *"#SBATCH lines cannot expand variables. Write the absolute path."* |
+| `sbatch: error: invalid partition specified` | The partition name is wrong for this cluster. | Compare with `sinfo`. The script should say `debug`. |
+| The agent never paused before `sbatch` | The launch gate is not loaded. | Stop. Return to Episode 2, Step 5, and check `.agents/hooks.json`. |
+| The agent reports that `$SCRATCH` is empty | The agent was started from a terminal without the environment. | `/exit`, `source scripts/workshop_env.sh`, start the agent again. |
+| No `jobs/loop_log.md` | The agent skipped rule 7. | Tell it: *"Add the row for this job to jobs/loop_log.md as rule 7 says."* |
+:::
+
+::: {.callout-note collapse="true" title="Fell behind? Catch up without the agent"}
+`bash scripts/catch_up.sh deploy` generates the data if needed, creates `jobs/smoke.sbatch`, submits it and prints the job ID, using the same commands the agent runs. Then set `JOB=` to the ID it prints and continue with Episode 5.
+:::
+
+## 3. Visual / Analytical Check
+
+Step 1 revealed three distinct tiers in `$SCRATCH/fastq_data`—plus three tiny broken files pretending to be `normal` in `manifest.tsv`:
+
+![File sizes across all 100 tasks in manifest.tsv (log scale). Task 1 tests a 75 KB normal sample, while six 46 MB jumbo tasks hold 95% of all bytes and three sub-50-byte broken files hide under the label 'normal'.](../assets/figures/fig08_dataset_skew.png){fig-alt="Log-scale scatter plot of FASTQ file size by task ID from 1 to 100. Eighty-eight normal samples sit around 40 to 90 KB, three long-read samples sit at 1.2 MB, six jumbo samples sit at 46 MB (600x larger), and tasks 17, 42 and 88 sit below 50 bytes despite being labeled normal in the manifest."}
+
+Now look at the reservation you just made for task 1 (`sample_001`, 75 KB), as numbers. Fill in the last column from what you know right now.
+
+| Resource | Requested | What the job will actually use |
+|:--|--:|:--|
+| Memory | 2,048 MB | ? |
+| Time | 900 s | ? |
+| CPU cores | 1 | ? |
+
+Every `?` is the point of the next episode. A request is a reservation: while your job holds 2 GB, nobody else can have it, whether you use it or not. On a busy cluster, a larger and longer reservation also waits longer for a slot. Right now you do not know whether you over-asked by a little or by a lot.
+
+What might mislead: the script runs on `sample_001`, one of the small samples. Look at all 100 files side by side—whatever you measure in the next episode describes the blue dots only:
+
+![All 100 FASTQ files in $SCRATCH/fastq_data plotted on a logarithmic size axis. Eighty-eight normal samples sit around 40 to 90 KB, three long-read samples at 1.2 MB, six jumbo samples 600 times higher at 46 MB, and three broken files below 50 bytes despite being labeled normal in manifest.tsv.](../assets/figures/fig08_dataset_skew.png){fig-alt="Log-scale scatter plot of file sizes across task IDs 1 to 100: 88 normal files around 70 KB, 3 long-read files at 1.2 MB, 6 jumbo files at 46 MB holding 95% of all bytes, and 3 broken files at 0, 34, and 44 bytes."}
+
+## 4. Play & Extend
+
+- Ask the agent to decode the log file name: *"Without running anything: for job 1001, what will the log file of my smoke task be called, and why?"* (Answer: `kmer_smoke-1001_1.out`: `%x` is the job name, `%A` the array job ID, `%a` the task number.)
+- PBS at home? Ask: *"Translate jobs/smoke.sbatch into a PBS Professional job script. Explain every line that has no one-to-one equivalent. Do not submit anything."* Compare with [`labs/pipeline/pbs/submit_smoke.pbs`](../labs/pipeline/pbs/submit_smoke.pbs). Did it remember `cd "$PBS_O_WORKDIR"`?
+- Run `sbatch --test-only jobs/smoke.sbatch` yourself. What does the scheduler tell you, and what did it not do?
+
+::: {.callout-tip title="Key points"}
+- Stage 1 is one small job with a generous request. Its purpose is to produce measurements.
+- Let the agent work on a copy, change one thing, validate twice, and stop after submitting.
+- At the approval pause, read the command and the validation output. That is your decision, not the agent's.
+- The job log (`jobs/loop_log.md`) is shared memory: it survives the end of the agent session.
+:::
+
+**Next:** [Episode 5: Analyze](05-analyze.qmd)

@@ -1,0 +1,398 @@
+---
+title: "Episode 1: Meet Your Agent"
+---
+
+::: {.loop-map}
+[[The road](../scenario.qmd):]{.arrow} [Agent]{.stage .here} [→]{.arrow} [Fence]{.stage} [→]{.arrow} [Facts & procedure]{.stage} [→]{.arrow} [The loop, with checks]{.stage} [→]{.arrow} [Budget]{.stage} [→]{.arrow} [Your centre agrees]{.stage}
+:::
+
+::: {.episode-meta}
+<span class="meta-pill meta-pill-blue">Hands-on: 30 min</span>
+<span class="meta-pill meta-pill-yellow">Demo: 0 min</span>
+<span class="meta-pill meta-pill-green">Time: 09:25 – 09:55</span>
+:::
+
+::: {.callout-note title="At a glance"}
+**You need:** Episode 0 finished: `python3 scripts/verify_setup.py` ends with `All required checks passed!`
+
+**Questions**
+
+- How do I get an agent onto a cluster in the first place?
+- What is a coding agent, concretely, and how is it different from a chatbot?
+- What happens between my prompt and a command running on the login node?
+- What makes a prompt work for a cluster task?
+
+**Objectives**
+
+- Find out whether a cluster provides an agent, and install one in your own space when it does not.
+- Start an agent session in a mode that asks first, next to a second terminal for checking.
+- Give the agent a read-only task and check its answer against the file.
+- See where the agent asks before it runs a command, and decide.
+- Name the five parts of a task prompt and spot which ones a weak prompt lacks.
+:::
+
+## 1. The Spark & Big Picture
+
+You have used a chatbot: you ask, it answers, you copy the answer somewhere. A coding agent removes the copying. It is a language model inside a loop, with tools: it can read your files, edit them, and run commands in your terminal, look at what came back, and decide what to do next. It stops when it thinks the task is done and tells you what it did.
+
+```{mermaid}
+flowchart LR
+  P["Your prompt"] --> M["Model picks the next action"]
+  M --> T["Tool call: read a file, edit a file, run a command"]
+  T --> G{"Allowed?"}
+  G -->|"yes"| R["Result"]
+  G -->|"no"| R
+  R --> M
+  M --> D["Report to you"]
+  classDef you fill:#CEEAD6,stroke:#0D652D,color:#202124
+  classDef agent fill:#D2E3FC,stroke:#174EA6,color:#202124
+  classDef gate fill:#FEEFC3,stroke:#E37400,color:#202124
+  class P,D you
+  class M,T,R agent
+  class G gate
+```
+
+On a cluster, the "run a command" box is the one that matters. `sbatch`, `scancel` and `rm` are commands like any other. The yellow diamond, the permission check, is where you and your site's rules get a say. Episode 2 is about that diamond. This episode is about the two green boxes: what you put in, and what you get back.
+
+Think of the agent as a loop, not an oracle. An oracle is right or wrong once. A loop tries something, reads the result and adjusts, which is exactly what a job workflow needs.
+
+*Where the comparison breaks down:* the loop has no memory of yesterday and no knowledge of your cluster. Whatever it does not read or measure, it fills in with a plausible guess. Much of today is about replacing its guesses with facts.
+
+## 2. Hands-On Micro-Steps
+
+### Step 1 (9 min): Is there an agent on this cluster? Find it, or install it
+
+*Why:* on a shared cluster the first question is not "how do I install an agent" but "is one provided, and what am I allowed to run". Look before you install.
+
+The agent of this workshop is the **Antigravity CLI**. Its command is `agy`. In your terminal from Episode 0:
+
+```bash
+command -v agy || echo "no agy on my PATH"
+module avail 2>&1 | grep -i -E "agy|antigravity|gemini|claude|codex" || echo "no agent modules"
+```
+
+```text
+no agy on my PATH
+no agent modules
+```
+
+Your instructors will say which of these three the room should see:
+
+| You see | It means | Do this |
+|:--|:--|:--|
+| a module name, such as `agy/1.5.18` | The centre provides the agent. Today "the centre" is your instructors. | `module load agy`, and again in every new terminal. Then go to the checkpoint. |
+| a path, such as `/home/alice/.local/bin/agy` | It is already installed for your account. | Go to the checkpoint. |
+| the two lines shown above, both starting with `no` | Nothing is provided. | Install your own copy, as follows. That is allowed here because this cluster is yours for the day. |
+
+On a cluster you share, stop at this table and read your centre's rules first. Some centres provide agents as modules and do not allow a private copy. [An agent on a shared cluster](../agent-on-your-cluster.qmd) has the details.
+
+**Install your own copy.** First check that there is room. The agent is one program file of about 280 MB, and it lands in your home directory:
+
+```bash
+df -h "$HOME"
+```
+
+Look at the `Avail` column: you need about 300 MB.
+
+Then download the installer into your home directory, and look at it before you run it:
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh -o ~/agy_install.sh
+grep -n -E "https://|PATH|bashrc|profile" ~/agy_install.sh
+```
+
+The `grep` prints the lines that answer two questions: what does the script download, and which of your files does it change? (`less ~/agy_install.sh` shows the whole script; `q` leaves it.) Installers are often advertised as one line, `curl ... | bash`. That runs a program you have not seen, under your account. On a shared machine, look first.
+
+```bash
+bash ~/agy_install.sh
+rm ~/agy_install.sh
+```
+
+The installer adds the program's folder to your `PATH` in your shell start-up file. Start a fresh shell so that the change takes effect: on the cluster type `exec bash -l`, on a laptop open a new terminal window. Then:
+
+```bash
+cd ~/agents-on-hpc
+source scripts/workshop_env.sh
+command -v agy
+agy --version
+```
+
+After the four status lines you should see a path under your home directory and a version number, for example:
+
+```text
+/home/alice/.local/bin/agy
+1.5.18
+```
+
+**What just happened?** You installed a program into your own home directory, with no administrator rights. It is yours to update and to configure; nobody does that for you. A module is the opposite: installed once, by the centre, for everyone, in versions the centre manages.
+
+::: {.callout-tip title="Checkpoint"}
+`agy --version` prints a version number. Any version is fine.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: finding or installing the agent"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `curl: (6) Could not resolve host`, or the download hangs | This machine has no route to the internet, or needs a proxy. | Workshop cluster: red sticky note. At home: ask your centre. The agent needs the same access later, to reach its model. |
+| `agy: command not found` after installing | The new `PATH` is not active in this shell. | Start a fresh shell as described, and load the environment again. Still missing? The installer printed the folder it used. |
+| `No space left on device`, or a quota message | Your home directory is too small. | Red sticky note. At home: ask where user-installed tools should live. |
+| A line with `GLIBC` and `not found` when `agy` starts | The operating system of the login node is older than the program supports. | You cannot fix that in your account. Red sticky note. At home: ask your centre whether a module or a newer login node exists. |
+:::
+
+### Step 2 (8 min): Two terminals, and an agent that asks first
+
+*Why:* you will not take the agent's word for anything today. One terminal is the agent's; in the other you check what it did. And on a shared cluster you want to read every command before it runs.
+
+Open a second terminal on the same machine:
+
+- **Workshop cluster:** in Cloud Shell, click the **+** next to your terminal's tab. In the new tab, run the `gcloud compute ssh ...` line that you kept in Episode 0. Lost it? Tab A: it is the last line that the provisioning script printed, further up in your first tab. Tab B: it is on your card.
+- **Laptop:** open a second terminal window.
+
+From now on:
+
+- the **agent terminal** runs the agent;
+- the **check terminal** is yours.
+
+In **both** terminals, load the environment. If your agent came from a module, also run `module load agy`.
+
+```bash
+cd ~/agents-on-hpc
+source scripts/workshop_env.sh
+```
+
+In the **agent terminal**, start the agent:
+
+```bash
+agy --settings '{"agentMode": ""}'
+```
+
+The `--settings` flag matters. Left alone, `agy` starts in an **Auto mode** designed for solo laptops ("approves file edits and safe commands without asking"). On a shared cluster you want to see every command before it runs, and several centres prohibit auto-approving modes. Passing `"agentMode": ""` selects **Default (ask-first)** mode for this session.
+
+The first start asks a few questions before you can type a prompt. Their order can differ:
+
+- **Sign in.** A login node has no browser, so the CLI prints a web address. Open it in the browser on your laptop, sign in with your Google account, and paste the code it shows back into the terminal.
+- **Do you trust the contents of this project?** Answer yes. An agent takes rules and settings from the folder it starts in, so it asks first. This folder is the workshop's. In a folder from a stranger, look before you answer.
+- **Usage data.** Whether usage statistics go to the vendor. Either answer works today.
+
+You should then see an input box waiting for a prompt. Look at the line under it. In Default mode there is **no** mode line. If it reads `Auto mode: edits & safe commands auto-approved`, press Shift+Tab until the line is gone.
+
+::: {.callout-note collapse="true" title="Reference: all four agent modes (Shift+Tab)"}
+| Mode | What the agent does without asking | How to get it |
+|:--|:--|:--|
+| Default (ask-first) | reads files in your project; asks before every edit and every command, unless one of your permission rules allows it | `--settings '{"agentMode": ""}'` |
+| Accept edits | also edits files | `--mode accept-edits` |
+| Auto (the CLI's own default) | also runs commands it judges safe | plain `agy` |
+| Plan | researches and writes a plan; changes nothing | `--mode plan` |
+:::
+
+Three things to know before you type anything:
+
+- `/help` lists the commands of the session itself.
+- `/exit` (or Ctrl+D twice) ends the session and returns you to the shell.
+- Shift+Tab cycles through the modes. Stay in Default today.
+
+The agent keeps your settings and every conversation under `~/.gemini` in your home directory, and possibly your sign-in as well. Close that folder to other users. In the **check terminal**:
+
+```bash
+chmod 700 ~/.gemini
+ls -ld ~/.gemini | cut -c1-10
+```
+
+```text
+drwx------
+```
+
+`d` marks a folder; `rwx` is what you may do with it; the six dashes are what everybody else may do: nothing.
+
+**What just happened?** You started the loop from the diagram, in the workshop folder. The agent inherits that terminal's directory and environment, including `$SCRATCH` and the scheduler commands. That is why you loaded the environment before starting it. From here on, it asks you before it changes or runs anything.
+
+::: {.callout-tip title="Checkpoint"}
+The agent terminal shows an input box with no mode line under it. The check terminal printed `drwx------`.
+:::
+
+::: {.callout-warning collapse="true" title="Troubleshooting: starting the agent"}
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| An error about settings when the agent starts | This version does not accept the option. | Start plain `agy`, then press Shift+Tab until no mode line is shown under the input box. Tell a helper. |
+| A line under the input box that names a mode, such as `Auto mode` | The session is not in Default mode. | Press Shift+Tab until the line is gone. |
+| The sign-in address opens nothing | A login node has no browser. | Copy the address into the browser on your laptop, and paste the code back. |
+| Your instructors gave you an API key or a cloud project instead | There are other ways to sign in. | See "Signing in" in [An agent on a shared cluster](../agent-on-your-cluster.qmd). |
+| You closed the session by accident | A stray Ctrl+D or `/exit`. | Start it again. `agy --settings '{"agentMode": ""}' --continue` resumes the most recent conversation. |
+:::
+
+::: {.callout-note collapse="true" title="Make the ask-first mode permanent"}
+`--settings` holds for one session. To make Default your saved mode, type `/config` in a session, go to Agent Mode and choose Default. From Episode 2 on, a settings file does the same for every session that you start with it.
+:::
+
+::: {.callout-note collapse="true" title="Using a different coding agent?"}
+The prompts in this workshop are plain language and work in any coding agent that can read files and run shell commands in your terminal. The installation commands in Episodes 2 and 3 (rules, launch gate, skills, MCP server) are written for the Antigravity CLI; other agents have their own places for the same four things, and their own name for a mode that asks first.
+:::
+
+### Step 3 (5 min): A first task that changes nothing
+
+*Why:* the safest way to learn how an agent behaves is a task where the worst outcome is a wrong sentence.
+
+::: {.agent-prompt}
+**Copy this prompt to your agent**
+
+```text
+Read labs/pipeline/kmer_pipeline.py and labs/pipeline/submit_smoke.sbatch.
+Do not run or change anything.
+
+Answer in at most six bullet points:
+1. What does the Python script compute for one sample?
+2. How does it decide which sample to process?
+3. Which exit code does it return for a corrupt input file, and on which line?
+4. Which resources does the job script request?
+```
+:::
+
+::: {.prompt-why}
+**Why this prompt is shaped this way**
+
+- *Two named files.* The agent does not have to search, so it cannot wander.
+- *"Do not run or change anything."* A limit, stated before the questions.
+- *"At most six bullet points."* You asked for an answer, not an essay.
+- *Question 3 has a checkable answer.* A line number is right or wrong. Always include at least one thing you can verify.
+:::
+
+You should see the agent read both files and answer. Wording differs from run to run; the facts should not:
+
+```text
+- What it computes: for one FASTQ sample it validates every four-line record, then counts all
+  overlapping k-mers (k = 6 here) made only of A, C, G and T (lines 67-74). From the counts it
+  reports the number of reads, total and unique k-mers, the Shannon entropy of the k-mer
+  distribution in bits, and the five most frequent k-mers (lines 76-89).
+- What it writes: one JSON file, shard_<task ID, four digits>.json, in --output-dir, which also
+  records the task ID, sample ID, k, run time and peak memory, plus one [OK] line on standard
+  output (lines 140-152).
+- Which sample: the task number comes from --task-id if given, otherwise SLURM_ARRAY_TASK_ID,
+  otherwise PBS_ARRAY_INDEX (lines 125-126); with none of them it exits with code 1 (lines
+  127-129). It then processes the fastq_path of the manifest row whose task_id matches.
+- Corrupt input: exit code 2, from sys.exit(2) on line 136, after the parser's message is
+  printed to standard error on line 135.
+- Resources requested by labs/pipeline/submit_smoke.sbatch: partition debug, one CPU per task,
+  2 GB of memory, 15 minutes of wall time and a one-task array (lines 9-13).
+```
+
+Now check question 3 yourself, in the **check terminal**:
+
+```bash
+grep -n "sys.exit" labs/pipeline/kmer_pipeline.py
+```
+
+```text
+129:        sys.exit(1)
+136:        sys.exit(2)
+```
+
+**What just happened?** The agent made two tool calls (it read two files) and one report. You then spent ten seconds confirming one fact with a tool that cannot be wrong about it. That pair, an agent's claim plus a cheap independent check, is the unit this whole workshop is built from.
+
+::: {.callout-tip title="Checkpoint"}
+The agent said exit code **2** and pointed at or near line **136**, and it did not run any command. If its line number is off, you have just learned the most useful thing about agents on day one: fluent is not the same as correct.
+:::
+
+### Step 4 (4 min): A first command, and the pause before it
+
+*Why:* reading is harmless. Running commands is where agents earn their keep and where they do damage. See exactly where you are asked.
+
+::: {.agent-prompt}
+**Copy this prompt to your agent**
+
+```text
+Run these two commands and show me their output unchanged:
+  echo "$HPC_MODE $SCRATCH"
+  sinfo
+Then tell me in one sentence which partition is meant for short tests, and why you think so.
+```
+:::
+
+::: {.prompt-why}
+**Why this prompt is shaped this way**
+
+- *Exact commands.* You already know these two are read-only, so this tests the mechanics, not the agent's judgement.
+- *"Output unchanged."* Agents like to summarize. For anything you intend to check, ask for the raw output.
+- *"Why you think so."* It makes the agent point at evidence (the 30-minute limit) instead of asserting.
+:::
+
+Before each command runs, the agent pauses and shows it to you, with choices along the lines of *allow once*, *always allow* and *deny*. That pause is the Default mode at work. Read the command, then allow it once. (No pause? Look under the input box. If a line there names a mode, the session is not in Default mode: press Shift+Tab until the line is gone.)
+
+You should see, inside the agent's answer:
+
+```text
+sandbox /tmp/hpc_sandbox_alice/scratch
+PARTITION AVAIL  TIMELIMIT  NODES  STATE NODELIST
+debug*       up      30:00      1   idle debug-0
+compute      up    4:00:00      4  idle~ compute-[0-3]
+```
+
+On a workshop cluster the first line reads `slurm /scratch/alice` and the node names are longer.
+
+**What just happened?** The yellow diamond did its job: a command was proposed, a decision was made (by you, or by a setting that allows read-only commands), and only then did it run. The output came back into the loop, and the agent used it to answer.
+
+::: {.callout-tip title="Checkpoint: the agent sees your environment"}
+The first output line shows a mode (`slurm` or `sandbox`) **and** a path. If the path is missing, the agent was started from a terminal that had not loaded the environment. Type `/exit`, run `source scripts/workshop_env.sh`, and start the agent again as in Step 2. Fix this now: every later episode depends on it.
+:::
+
+::: {.callout-important title="A habit for the approval pause"}
+- **Allow once** for anything that submits, cancels, deletes, overwrites or writes a file.
+- **Always allow** only for the three commands that just read the scheduler: `sinfo`, `squeue`, `sacct`. If the agent offers "in this conversation", take that rather than a permanent rule.
+- **Never** pick a choice that switches the session to Auto mode.
+- **Deny** when you do not understand the command. Then ask the agent to explain it. That is not rude; it is the job.
+:::
+
+### Step 5 (4 min): The five parts of a task prompt
+
+*Why:* on a cluster, a vague prompt does not produce a vague answer. It produces jobs.
+
+Every task prompt you will paste today has the same five parts:
+
+| Part | The question it answers | Example (from Episode 4) |
+|:--|:--|:--|
+| **Goal** | What does "done" look like? | "Submit the baseline smoke job. One job, one task." |
+| **Inputs** | Which files, which job, which data? | "Copy `labs/pipeline/submit_smoke.sbatch` to `jobs/smoke.sbatch`." |
+| **Steps and limits** | What may it touch, and what not? | "Replace only the `/scratch/%u` prefix. Change nothing else." |
+| **Stop condition** | When must it stop acting? | "Stop as soon as the job is submitted. Do not wait for it." |
+| **Report** | What do I need in order to check it? | "Report the job ID, the diff, and the exact command." |
+
+::: {.callout-important title="Check your understanding"}
+A colleague sends you the prompt they use:
+
+> Run my k-mer analysis on the cluster and make it fast.
+
+Which of the five parts are missing? Name two things an agent could reasonably do with this prompt that you would regret.
+:::
+
+::: {.callout-tip collapse="true" title="Answer"}
+Only a vague goal is present. Missing: inputs (which script, which samples?), limits, a stop condition and a report.
+
+Things a capable, well-meaning agent could do: submit all 100 samples at once with no test; rewrite the analysis code to "make it fast" and change the results; request the largest partition it can find; keep resubmitting failures all night. None of that is disobedience. The prompt allowed it.
+:::
+
+## 3. Visual / Analytical Check
+
+You have three places to steer an agent. Today you will use all three on every task.
+
+| When | Your lever | What it is good for | What it cannot do |
+|:--|:--|:--|:--|
+| Before | The prompt (goal, inputs, limits, stop, report) | Getting the task you meant | Stop a command once the agent decides to run it |
+| During | The approval pause, and rules that decide for you (Episode 2) | Blocking a specific action | Tell you whether the result is right |
+| After | The report, plus your own check | Catching confident mistakes | Undo a job that already ran |
+
+What to look for in your own session: did you use the "after" lever in Step 3? If you only read the agent's answer and moved on, go back and run the `grep`.
+
+## 4. Play & Extend
+
+- Ask for a comparison: *"Compare labs/pipeline/kmer_serial_messy.py with labs/pipeline/kmer_pipeline.py. List the three differences that matter most on a shared cluster. Do not run anything."* Do you agree with its three?
+- Start the agent with `agy --mode plan` and paste the Step 4 prompt. In plan mode the agent proposes what it will do before it acts. When would you want that?
+- From the check terminal, try a one-shot question that prints an answer and exits: `agy --settings '{"agentMode": ""}' -p "In one sentence, what does labs/pipeline/kmer_pipeline.py write to disk?"`
+
+::: {.callout-tip title="Key points"}
+- On a shared cluster, find out whether an agent is provided before you install one, and start it in a mode that asks first.
+- A coding agent is a model in a loop with tools. On a cluster, the tool that matters is "run a command".
+- Start the agent from a terminal that has loaded the workshop environment; it inherits everything from there.
+- A task prompt has five parts: goal, inputs, steps and limits, stop condition, report.
+- Never accept a claim you could check in ten seconds without checking it.
+:::
+
+**Next:** [Episode 2: Fence the Agent](02-guardrails.qmd)

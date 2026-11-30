@@ -1,0 +1,11 @@
+{
+  "signed_by": "REPLACE_WITH_YOUR_NAME",
+  "purpose": "Episode 8: finish the kmer_sweep array (retry memory failures once, quarantine bad inputs)",
+  "max_submissions": 3,
+  "used_submissions": 0,
+  "max_tasks_per_submission": 20,
+  "max_concurrent_tasks": 10,
+  "max_mem_mb": 512,
+  "max_time_min": 10,
+  "allowed_partitions": ["compute"]
+}

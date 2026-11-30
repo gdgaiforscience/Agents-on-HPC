@@ -1,0 +1,133 @@
+---
+title: "Troubleshooting"
+---
+
+Each episode has its own collapsed troubleshooting box next to the step it belongs to. This page collects the problems helpers see most often, by symptom.
+
+## First aid: three fixes that solve most problems
+
+1. **Load the environment in this terminal.**
+
+   ```bash
+   cd ~/agents-on-hpc
+   source scripts/workshop_env.sh
+   ```
+
+2. **Restart the agent from a terminal that has loaded the environment.** The agent inherits everything from the shell that starts it, and it reads rules, skills, hooks and tools only at start.
+
+   ```text
+   /exit
+   ```
+
+   ```bash
+   agy --settings agent_settings.json
+   ```
+
+   Before Episode 2, Step 3 there is no `agent_settings.json` yet. Until then: `agy --settings '{"agentMode": ""}'`.
+
+3. **Run the free check.** It tells you which part is missing.
+
+   ```bash
+   python3 scripts/verify_setup.py
+   ```
+
+## Environment and connection
+
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `sbatch: command not found`, or `python3: can't open file 'labs/...'` | This terminal has not loaded the environment, or you are not in the workshop folder. | First aid 1. |
+| `Scheduler : sandbox` on a workshop cluster | Slurm is not on your `PATH`. | Log out and in again, then first aid 1. |
+| `!! /scratch/<you> is not writable. Falling back to $HOME/scratch` | The cluster has no `/scratch` mount. | Tell a helper. You can continue with the fallback. |
+| `ModuleNotFoundError` for `yaml`, `psutil`, `mcp` or `openevolve` | The Python environment is not active. On a laptop: the packages are not installed. | First aid 1. Laptop: `pip install -r requirements.txt` inside your `.venv`. |
+| `gcloud compute ssh` fails right after provisioning | The login node is still booting. | Wait a minute and retry. |
+
+## The agent
+
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `agy: command not found` | The CLI is not installed, or its folder is not on your `PATH` in this shell. | [Episode 1, Step 1](sessions/01-meet-your-agent.qmd): look for a module, or install your own copy; then start a fresh shell. |
+| The agent's commands cannot see `$SCRATCH` | It was started from a shell without the environment. | First aid 2. |
+| "I have no site rules" | `AGENTS.md` is not in the folder where the agent starts. | `ls AGENTS.md`; if missing, `cp labs/guardrails/AGENTS.md AGENTS.md`; restart the agent. |
+| A forbidden command runs anyway | The launch gate is not loaded. | `ls .agents/hooks.json`; if missing, see [Episode 2, Step 4](sessions/02-guardrails.qmd); restart the agent. |
+| The agent reports a hook error | The gate script cannot be found, or it crashed. | Test the gate by hand with the last command below this table. It must print one line of JSON. |
+| `agent_settings.json` cannot be found when `agy` starts | The file was never created, or you are in another folder. | In Episode 1 the file does not exist yet: see first aid 2. From Episode 2 on: `cd ~/agents-on-hpc`, then `bash scripts/catch_up.sh kit`. It creates the missing kit files and keeps the ones you have. |
+| The agent asks before every harmless command | It was started without the permission lists. | First aid 2, with `--settings`. |
+| The agent runs commands without asking | It is in Auto mode, the CLI's own default. | Press Shift+Tab until no mode line is shown under the input box, or restart it as in first aid 2. |
+| The agent pauses before a command that only writes a small file with `>` | The launch gate at work: output sent to a file outside `jobs/` always pauses. | Read where the output goes. If that is what you want, allow it once. |
+| The agent asks before small commands such as `cp` or `mkdir` | The ask-first mode at work: those commands change files and are not on your allow list. | Read the command and allow it once. Do not put `cp` or `rm` on the allow list. |
+| The agent has no `slurm-readonly` tools | The server was registered after the session started, or with a wrong path. | `agy mcp list`; if needed remove and add it again ([Episode 3, Step 2](sessions/03-grounding.qmd)); restart the agent. |
+| The agent changed more than you asked | The prompt left room, or the agent "improved" things. | Restore the file from its baseline copy and repeat the instruction with "change only ...". |
+| The agent keeps trying new ways after a denial | It is treating the gate as an obstacle. | Tell it: *"Stop. A denial is final. Report what was denied and why."* |
+| The agent sits waiting on a long job | It is polling as instructed. | Let it. Or press the interrupt key and ask for a status report. |
+
+Test the launch gate by hand; it must print exactly one line of JSON:
+
+```bash
+echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"squeue"}}}' | python3 labs/guardrails/hpc_guard_hook.py
+```
+
+## Jobs
+
+Start with the state and exit code: `sacct -X -P -j <id> --format=JobID,State,ExitCode,Elapsed,ReqMem`. The [cheat sheet](reference.qmd) has the full table; these are the cases people get stuck on.
+
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| `sbatch: error: invalid partition specified` | The script names a partition this cluster does not have. | Compare with `sinfo`. Here: `debug` or `compute`. |
+| `sbatch: error: ... Requested time limit is invalid` | `--time` is above the partition's limit (30 minutes on `debug`). | Lower `--time`, or use `compute`. |
+| `FAILED`, `0:53`, and no log file anywhere | The directory in `--output` did not exist. Slurm does not create it. | `mkdir -p "$SCRATCH/logs"`, then resubmit. |
+| `FAILED`, `1:0`, log: `SCRATCH: Run 'source scripts/workshop_env.sh' before submitting` | The job was submitted from a shell without the environment. | First aid 2, then resubmit. |
+| `FAILED`, `2:0`, a log line starts with `INPUT_ERROR` | The input file is empty or malformed. This is the worker doing its job. | Do not retry. Quarantine the task ([Episode 8](sessions/08-iterate.qmd)). |
+| `OUT_OF_MEMORY`, `0:125` | The task needed more than `--mem`. | Retry that task with `--mem` doubled, once. |
+| `State` shows `OUT_OF_ME+` | `sacct` cut the word to fit the column. | Add `-P`. |
+| `MaxRSS` is empty | You used `-X`, or the job was too short to be sampled. | Drop `-X` and look at the `.batch` line; for short jobs trust `peak_rss_mb` in the result file. |
+| `sacct` shows nothing for a job you just submitted (real cluster) | Accounting lags a few seconds behind. | Wait 10 seconds. |
+| The job stays `PD` | Read the reason: `squeue -j <id> -o "%i %T %r"`. | `Resources`, `Priority`, `JobArrayTaskLimit`: wait. A limit name: fix the request. |
+| `squeue` is empty although you just submitted (sandbox) | The sandbox runs the job before `sbatch` returns. | Go straight to `sacct`. |
+| `sbatch` seems to hang (sandbox) | It prints the job ID at once and returns when the job has finished: seconds for one task, about half a minute for the 100-task array. | Wait. Do not submit again. |
+
+## Results
+
+| `check_results.py` says | Meaning | Do this |
+|:--|:--|:--|
+| `RESULT: COMPLETE` | Every expected task has a valid result. | Nothing. |
+| `RESULT: COMPLETE (3 quarantined, not processed)` | Every task has a valid result or is listed in the quarantine file. | Decide what to do about the quarantined inputs. |
+| `RESULT: INCOMPLETE` with a task list | Those tasks have no valid result and are not quarantined. | Find their states with `sacct`, then triage. |
+| `RESULT: SCIENCE CHANGED` (from `--compare`) | Two results for the same sample differ in a science field. | Stop. Something other than the request changed: code, input or `k`. |
+
+## Bonus module
+
+| You see | Likely cause | Do this |
+|:--|:--|:--|
+| Authentication error from `openevolve-run` | `OPENAI_API_KEY` is not set here. | `source ~/.isc_env` |
+| "Model not found" | The model names in the YAML file are out of date. | Ask an instructor for current names; edit `models:`. |
+| The evolved kernel's job is killed for memory | It needs about twice the memory of the built-in loop. | That is the lesson of [B1, Step 5](bonus/01-evolve-the-kernel.qmd): measure and adjust the request again. |
+
+## Starting over
+
+Replay the loop from a clean state with plain commands (keeps the dataset):
+
+```bash
+rm -r jobs "$SCRATCH/kmer_shards" "$SCRATCH/baseline"
+rm -f "$SCRATCH"/logs/*.out .agents/loop_budget.json
+bash scripts/catch_up.sh adjust      # or: deploy, scale, iterate
+```
+
+Forget the sandbox scheduler's job history (laptop sandbox only; job IDs start again at 1001):
+
+```bash
+rm -r "${TMPDIR:-/tmp}/hpc_sandbox_$(id -un)/slurm"
+```
+
+## Sandbox or real Slurm: what differs
+
+| | Real Slurm (workshop cluster) | Sandbox stand-in (laptop) |
+|:--|:--|:--|
+| `sbatch` | returns at once; the job runs later | returns when the job has finished |
+| `squeue` after submitting | shows `PD`, `CF`, `R` | usually already empty |
+| Compute nodes | boot on demand, one or two minutes | none; tasks run on your laptop |
+| `--mem`, `--time` | enforced by the node | enforced by the stand-in, by sampling |
+| `MaxRSS` | sampled, often empty for sub-second jobs | sampled more often, still approximate |
+| `--dependency`, `scontrol` | available | not simulated |
+| Containers | Apptainer on the nodes | none; the worker runs with your Python |
+
+`sbatch --version` tells you which one you have.

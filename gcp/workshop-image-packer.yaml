@@ -1,0 +1,49 @@
+---
+blueprint_name: isc27-hpc-agents-image-builder
+
+vars:
+  project_id: ## REPLACE_WITH_GCP_PROJECT_ID ##
+  deployment_name: isc27-image-build
+  region: europe-west4
+  zone: europe-west4-a
+  base_image:
+    family: slurm-gcp-6-12-hpc-rocky-linux-9
+    project: schedmd-slurm-public
+  output_image_family: isc27-hpc-agents-rocky9
+
+deployment_groups:
+  - group: packer
+    modules:
+      - id: network
+        source: modules/network/vpc
+
+      - id: image_builder
+        source: modules/packer/custom-image
+        use: [network]
+        settings:
+          source_image_family: $(vars.base_image.family)
+          source_image_project_id: [$(vars.base_image.project)]
+          image_family: $(vars.output_image_family)
+          machine_type: c2d-standard-8
+          disk_size: 80
+          # Pre-bake all Python packages, Apptainer, CLI harnesses, and Gemma weights
+          # so 60 attendees never pull multi-GB containers over conference Wi-Fi.
+          shell_scripts:
+            - |
+              #!/bin/bash
+              set -euo pipefail
+              dnf install -y apptainer git curl jq tmux
+              curl -fsSL https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh -o /tmp/miniforge.sh
+              bash /tmp/miniforge.sh -b -p /opt/conda
+              /opt/conda/bin/conda create -y -n hpc-agents python=3.12
+              /opt/conda/envs/hpc-agents/bin/pip install --no-cache-dir \
+                numpy matplotlib pyyaml psutil mcp openevolve google-genai google-adk pytest
+              # Pre-install local open-weight model server + weights for the bonus module (local model)
+              curl -fsSL https://ollama.com/install.sh | sh
+              OLLAMA_MODELS=/opt/ollama/models nohup ollama serve >/tmp/ollama.log 2>&1 &
+              sleep 5
+              OLLAMA_MODELS=/opt/ollama/models ollama pull gemma3:4b
+              pkill ollama || true
+              # Stage workshop repository template for every new login user
+              git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git /opt/hpc-agents-workshop || true
+              mkdir -p /etc/skel/bin

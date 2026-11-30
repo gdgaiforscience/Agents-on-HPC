@@ -1,0 +1,334 @@
+/* ==========================================================================
+   Agents on HPC (ISC 2027) — Workshop Stylesheet
+   Google News Partner Marketing Hub Light Palette (WCAG 2.2 AA Compliant)
+   ========================================================================== */
+
+:root {
+  --gn-blue: #4285F4;
+  --gn-red: #EA4335;
+  --gn-yellow: #FBBC04;
+  --gn-green: #34A853;
+  --gn-black: #202124;
+  --gn-grey: #9AA0A6;
+  --gn-light-grey: #F1F3F4;
+
+  --gn-tint-blue: #174EA6;
+  --gn-tint-red: #A50E0E;
+  --gn-tint-orange: #E37400;
+  --gn-tint-green: #0D652D;
+
+  --gn-surface-blue: #D2E3FC;
+  --gn-surface-red: #FAD2CF;
+  --gn-surface-yellow: #FEEFC3;
+  --gn-surface-green: #CEEAD6;
+}
+
+/* Runnable commands vs. read-only terminal output */
+div.sourceCode {
+  background-color: var(--gn-light-grey);
+  border: 1px solid #DADCE0;
+  border-left: 5px solid var(--gn-tint-blue);
+  border-radius: 6px;
+  margin-bottom: 1.1rem;
+}
+
+div.sourceCode:has(code.json),
+div.sourceCode:has(code.diff) {
+  background-color: #FAFAFA;
+  border: 1px solid #DADCE0;
+  border-left: 4px dashed var(--gn-grey);
+}
+
+pre.sourceCode {
+  padding: 0.85rem 1rem;
+  color: var(--gn-black);
+  margin-bottom: 0;
+}
+
+/* Plain expected-output blocks (```text) outside prompt cards */
+pre.text {
+  background-color: #FAFAFA;
+  color: #3C4043;
+  border: 1px solid #DADCE0;
+  border-left: 4px dashed var(--gn-grey);
+  border-radius: 6px;
+  padding: 0.8rem 1rem;
+  margin-bottom: 1.2rem;
+  font-size: 0.875em;
+}
+
+.episode-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  margin: 0.75rem 0 1.4rem 0;
+  padding: 0.75rem 1rem;
+  background-color: var(--gn-light-grey);
+  border-radius: 8px;
+  border: 1px solid #DADCE0;
+}
+
+.meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.meta-pill-blue {
+  background-color: var(--gn-surface-blue);
+  color: var(--gn-tint-blue);
+}
+
+.meta-pill-green {
+  background-color: var(--gn-surface-green);
+  color: var(--gn-tint-green);
+}
+
+.meta-pill-yellow {
+  background-color: var(--gn-surface-yellow);
+  color: #6E3600;
+}
+
+.meta-pill-red {
+  background-color: var(--gn-surface-red);
+  color: var(--gn-tint-red);
+}
+
+.callout {
+  border-radius: 8px !important;
+  margin: 1.25rem 0 !important;
+  color: var(--gn-black) !important;
+}
+
+.callout-note {
+  border-left: 5px solid var(--gn-tint-blue) !important;
+  background-color: #EEF4FE !important;
+}
+.callout-note .callout-header {
+  background-color: var(--gn-surface-blue) !important;
+  color: var(--gn-tint-blue) !important;
+  font-weight: 700 !important;
+}
+
+.callout-important {
+  border-left: 5px solid var(--gn-tint-orange) !important;
+  background-color: #FFF9E6 !important;
+}
+.callout-important .callout-header {
+  background-color: var(--gn-surface-yellow) !important;
+  color: #6E3600 !important;
+  font-weight: 700 !important;
+}
+
+.callout-tip {
+  border-left: 5px solid var(--gn-tint-green) !important;
+  background-color: #EFF9F2 !important;
+}
+.callout-tip .callout-header {
+  background-color: var(--gn-surface-green) !important;
+  color: var(--gn-tint-green) !important;
+  font-weight: 700 !important;
+}
+
+.callout-warning,
+.callout-caution {
+  border-left: 5px solid var(--gn-tint-red) !important;
+  background-color: #FEF1F0 !important;
+}
+.callout-warning .callout-header,
+.callout-caution .callout-header {
+  background-color: var(--gn-surface-red) !important;
+  color: var(--gn-tint-red) !important;
+  font-weight: 700 !important;
+}
+
+.panel-tabset .nav-tabs {
+  border-bottom: 2px solid var(--gn-surface-blue);
+}
+
+.panel-tabset .nav-tabs .nav-link {
+  color: var(--gn-black);
+  font-weight: 500;
+}
+
+.panel-tabset .nav-tabs .nav-link.active {
+  color: var(--gn-tint-blue);
+  background-color: var(--gn-surface-blue);
+  border-color: var(--gn-tint-blue) var(--gn-tint-blue) transparent;
+  font-weight: 700;
+}
+
+.workshop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.workshop-card {
+  background-color: #FFFFFF;
+  border: 1px solid #DADCE0;
+  border-top: 4px solid var(--gn-tint-blue);
+  border-radius: 8px;
+  padding: 1.1rem 1.2rem;
+  box-shadow: 0 2px 6px rgba(32, 33, 36, 0.05);
+}
+
+.workshop-card.card-green { border-top-color: var(--gn-green); }
+.workshop-card.card-orange { border-top-color: var(--gn-tint-orange); }
+.workshop-card.card-red { border-top-color: var(--gn-red); }
+
+.workshop-card h3 {
+  margin-top: 0;
+  font-size: 1.08rem;
+  color: var(--gn-tint-blue);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0;
+}
+
+table thead th {
+  background-color: var(--gn-surface-blue);
+  color: var(--gn-tint-blue);
+  font-weight: 700;
+  border-bottom: 2px solid var(--gn-tint-blue);
+}
+
+table tbody tr:nth-child(even) {
+  background-color: #F8F9FA;
+}
+
+figure img,
+.quarto-figure img {
+  border: 1px solid #DADCE0;
+  border-radius: 8px;
+  padding: 4px;
+  background-color: #FFFFFF;
+}
+
+figcaption {
+  color: #3C4043;
+  font-size: 0.92rem;
+  margin-top: 0.5rem;
+}
+
+.hero-banner {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid #DADCE0;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 4px 16px rgba(23, 78, 166, 0.08);
+}
+
+/* ==========================================================================
+   Lesson building blocks
+   ========================================================================== */
+
+/* "Copy this prompt to your agent" block */
+.agent-prompt {
+  border: 1px solid var(--gn-tint-blue);
+  border-left: 6px solid var(--gn-tint-blue);
+  border-radius: 8px;
+  background-color: var(--gn-surface-blue);
+  color: var(--gn-black);
+  padding: 0.8rem 1rem 0.2rem 1rem;
+  margin: 1.25rem 0 0.75rem 0;
+}
+
+.agent-prompt > p:first-child strong {
+  color: var(--gn-tint-blue);
+}
+
+.agent-prompt div.sourceCode,
+.agent-prompt pre.text {
+  background-color: #FFFFFF;
+  color: var(--gn-black);
+  border-left: none;
+  border: 1px solid #DADCE0;
+  border-radius: 6px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.65rem;
+}
+
+.agent-prompt pre {
+  white-space: pre-wrap;
+}
+
+/* "Why this prompt is shaped this way" explanation that follows a prompt */
+.prompt-why {
+  border-left: 3px solid var(--gn-grey);
+  padding: 0.1rem 0 0.1rem 1rem;
+  margin: 0 0 1.25rem 0;
+  color: var(--gn-black);
+}
+
+.prompt-why > p:first-child strong {
+  color: var(--gn-tint-blue);
+}
+
+/* Six-stage "you are here" map shown at the top of the loop episodes */
+.loop-map {
+  margin: 0.5rem 0 1rem 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.loop-map p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.loop-map .stage {
+  padding: 0.25rem 0.7rem;
+  border-radius: 6px;
+  background-color: var(--gn-light-grey);
+  color: var(--gn-black);
+  border: 1px solid #DADCE0;
+}
+
+.loop-map .stage.done {
+  background-color: var(--gn-surface-green);
+  color: var(--gn-tint-green);
+  border-color: var(--gn-tint-green);
+}
+
+.loop-map .stage.here {
+  background-color: var(--gn-tint-blue);
+  color: #FFFFFF;
+  border-color: var(--gn-tint-blue);
+}
+
+.loop-map .arrow {
+  color: #5F6368;
+}
+
+/* Extra pill for the loop stage in the episode header */
+.meta-pill-stage {
+  background-color: var(--gn-tint-blue);
+  color: #FFFFFF;
+}
+
+/* Banner on every bonus-module page */
+.bonus-banner {
+  border: 1px solid var(--gn-tint-orange);
+  border-left: 6px solid var(--gn-tint-orange);
+  border-radius: 8px;
+  background-color: var(--gn-surface-yellow);
+  color: var(--gn-black);
+  padding: 0.7rem 1rem 0.1rem 1rem;
+  margin: 0.75rem 0 1.25rem 0;
+}
+
+.bonus-banner strong {
+  color: #6E3600;
+}

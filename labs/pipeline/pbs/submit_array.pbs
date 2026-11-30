@@ -1,0 +1,28 @@
+#!/bin/bash
+# PBS Professional twin of ../submit_array.sbatch, for clusters that run PBS.
+# The workshop cluster runs Slurm, so this file is syntax-checked only: review it
+# against your site's documentation before the first qsub.
+#
+#   qsub labs/pipeline/pbs/submit_array.pbs        then: qstat -t <jobid>[]
+#
+# "-J 1-100%10" is a 100-subjob array with at most 10 running at once. The "%10"
+# limit needs a recent PBS Professional or OpenPBS release (check "man qsub").
+# Each subjob reads its index from $PBS_ARRAY_INDEX; kmer_pipeline.py picks it up.
+#PBS -N kmer_sweep
+#PBS -q compute
+#PBS -l select=1:ncpus=1:mem=2gb
+#PBS -l walltime=00:15:00
+#PBS -J 1-100%10
+#PBS -j oe
+#PBS -o /scratch/YOUR_USER/logs/
+#PBS -V
+
+set -euo pipefail
+: "${SCRATCH:?SCRATCH must be set in the shell you submit from}"
+: "${WORKSHOP_ROOT:?WORKSHOP_ROOT must be set in the shell you submit from}"
+cd "$PBS_O_WORKDIR"
+
+python3 "$WORKSHOP_ROOT/labs/pipeline/kmer_pipeline.py" \
+  --manifest "$SCRATCH/fastq_data/manifest.tsv" \
+  --output-dir "$SCRATCH/kmer_shards" \
+  --k 6

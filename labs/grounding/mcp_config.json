@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "slurm-readonly": {
+      "command": "/ABSOLUTE/PATH/TO/python3",
+      "args": ["/ABSOLUTE/PATH/TO/agents-on-hpc/labs/grounding/slurm_mcp_server.py"],
+      "env": {
+        "SCRATCH": "/ABSOLUTE/PATH/TO/YOUR/SCRATCH",
+        "PATH": "THE_OUTPUT_OF_echo_$PATH"
+      }
+    }
+  }
+}
