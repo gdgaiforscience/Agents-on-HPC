@@ -1,7 +1,7 @@
 #!/bin/bash
 # PBS Professional twin of ../submit_array.sbatch, for clusters that run PBS.
-# The workshop cluster runs Slurm, so this file is syntax-checked only: review it
-# against your site's documentation before the first qsub.
+# Take-home reference for PBS sites (the workshop cluster runs Slurm): review
+# queue names and resource syntax against your site's documentation before qsub.
 #
 #   qsub labs/pipeline/pbs/submit_array.pbs        then: qstat -t <jobid>[]
 #

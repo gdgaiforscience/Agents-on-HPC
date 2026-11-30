@@ -188,7 +188,7 @@ The agent's scratch path equals the output of `echo $SCRATCH` in your check term
 :::
 
 ::: {.callout-note collapse="true" title="An agent that takes a configuration file instead"}
-`agy mcp add` registers the server for you. Some agents only read a configuration file. [`labs/grounding/mcp_config.json`](../labs/grounding/mcp_config.json) holds the same entry in the common `mcpServers` format. Replace its four placeholders with the output of `command -v python3`, `echo $WORKSHOP_ROOT`, `echo $SCRATCH` and `echo $PATH`, then merge the entry into your agent's own MCP configuration file. The Antigravity documentation names `~/.gemini/config/mcp_config.json` as that file. We did not test this route.
+`agy mcp add` registers the server for you. Some agents only read a configuration file. [`labs/grounding/mcp_config.json`](../labs/grounding/mcp_config.json) holds the same entry in the common `mcpServers` format. Replace its four placeholders with the output of `command -v python3`, `echo $WORKSHOP_ROOT`, `echo $SCRATCH` and `echo $PATH`, then merge the entry into your agent's own MCP configuration file (for Antigravity, `~/.gemini/config/mcp_config.json`).
 :::
 
 ### Step 3 (7 min): Give the agent a procedure

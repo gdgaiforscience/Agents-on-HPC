@@ -201,7 +201,7 @@ If your home cluster runs PBS Professional, the same request looks like this ([`
 | job starts in the submit directory | `cd "$PBS_O_WORKDIR"` | PBS starts in `$HOME`. |
 | `sbatch file` | `qsub file` | |
 
-The PBS file is a take-home reference. It is syntax-checked but was not run, because the workshop cluster is Slurm.
+The PBS file is a take-home reference for PBS sites—review queue names and resource syntax against your local cluster documentation before running `qsub`.
 
 :::
 

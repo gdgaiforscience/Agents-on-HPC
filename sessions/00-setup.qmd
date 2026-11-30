@@ -52,7 +52,7 @@ The question for the whole day: **can you hand the routine job loop to an agent,
 Open [Google Cloud Shell](https://shell.cloud.google.com/) in your browser. It is a terminal that already has `gcloud` and `git`.
 
 ```bash
-git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc
+git clone https://github.com/gdgaiforscience/Agents-on-HPC.git ~/agents-on-hpc
 cd ~/agents-on-hpc
 gcloud config get-value project
 ```
@@ -92,7 +92,7 @@ The first connection asks to create an SSH key: press Enter three times. Keep th
 Use this if Cloud Shell is blocked for you. You need Linux, macOS or WSL, with Python 3.10 or newer and `git`, and a network connection for these five lines. Afterwards the stand-in scheduler and every check run offline; only the agent itself still needs the network.
 
 ```bash
-git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc
+git clone https://github.com/gdgaiforscience/Agents-on-HPC.git ~/agents-on-hpc
 cd ~/agents-on-hpc
 python3 -m venv .venv
 source .venv/bin/activate
@@ -166,7 +166,7 @@ source scripts/workshop_env.sh
 ::: {.callout-warning collapse="true" title="Troubleshooting: environment"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| `cp: cannot stat '/opt/hpc-agents-workshop'`, then `cd: ... No such file or directory` | The image has no baked copy. | `git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git ~/agents-on-hpc`, then run the three lines again. |
+| `cp: cannot stat '/opt/hpc-agents-workshop'`, then `cd: ... No such file or directory` | The image has no baked copy. | `git clone https://github.com/gdgaiforscience/Agents-on-HPC.git ~/agents-on-hpc`, then run the three lines again. |
 | `!! /scratch/alice is not writable. Falling back to $HOME/scratch` | The cluster has no `/scratch` mount. | Tell a helper. You can continue: the fallback is shared with the compute nodes. |
 | `Scheduler : sandbox` on a workshop cluster | Slurm is not on your `PATH`. | Log out and in again, then source the file again. |
 :::

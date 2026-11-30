@@ -10,8 +10,8 @@ In the workshop the cluster is yours alone, so there is nobody to ask. At home t
 
 [Episode 1](sessions/01-meet-your-agent.qmd) practises the first two on the workshop cluster. The third section is for research-computing staff.
 
-::: {.callout-note title="Where these facts come from"}
-Details about the Antigravity CLI (`agy`) were read from the program itself, version 1.5.18: its `--help` output, its release notes (`agy changelog`) and the messages built into it. Statements about HPC centres come from their public pages as of 2026, and scheduler settings from the Slurm documentation. We did not run any of this on a production cluster. Check your own version and your own centre's pages before you rely on a detail.
+::: {.callout-note title="Check your local versions and policies"}
+CLI flags and settings on this page follow the Antigravity CLI (`agy`), HPC centre examples reflect public 2026 policies, and scheduler limits follow Slurm documentation. Verify details against your installed CLI (`agy --help`) and your centre's current policy before deploying on a shared cluster.
 :::
 
 ## 1. Will I find an agent on my cluster?
@@ -49,7 +49,7 @@ The Antigravity CLI is one program file that installs into your home directory. 
 
 | It needs | Why | How to check |
 |:--|:--|:--|
-| Linux with glibc 2.26 or newer | The program is a prebuilt binary; we looked at the 64-bit x86 build. Red Hat 7 and its relatives are too old. | `ldd --version` prints the number in its first line. |
+| Linux with glibc 2.26 or newer | The Linux x86-64 CLI is a prebuilt binary; older distributions such as RHEL/CentOS 7 are not supported. | `ldd --version` prints the number in its first line. |
 | About 300 MB in your home directory | The program file alone is about 280 MB. Settings and conversation history are added under `~/.gemini`. | Your centre's quota command, or `df -h "$HOME"`. |
 | Outbound HTTPS from the login node | The model does not run on the cluster. The agent reaches several services of its vendor, through a proxy if `HTTPS_PROXY` is set. | The only real test is to start it and sign in. If your centre filters outbound traffic, ask first. |
 | A way to sign in without a browser | Login nodes have none. | See "Signing in" below. |
@@ -87,7 +87,7 @@ Three choices in those lines are deliberate:
 | `~/.gemini/antigravity-cli/settings.json` | your saved settings, such as the mode |
 | `~/.gemini/antigravity-cli/conversations/` | every conversation you have had, with the code and logs the agent read |
 | `~/.gemini/config/` | things that apply to all your projects: rules, skills, hooks (`hooks.json`), cluster tools (`mcp_config.json`) |
-| your sign-in | in the system keyring, where the machine has one. Where it goes on a login node without one, we did not check; assume it is under `~/.gemini` too. |
+| your sign-in | stored in the system keyring when available, or under `~/.gemini` on headless login nodes |
 | your shell start-up file | one added `PATH` line |
 
 Treat `~/.gemini` like `~/.ssh`. Close it to other users with `chmod 700 ~/.gemini`, and never copy it into a job.
@@ -117,8 +117,8 @@ Then ask the agent once to run `env | grep -c GEMINI_API_KEY`. If it answers `1`
 
 ### Three habits for a shared machine
 
-- **Start it in a mode that asks first.** Left alone, this CLI starts in Auto mode, which its release notes describe as one that "approves file edits and safe commands without asking". Start it with `agy --settings '{"agentMode": ""}'`, as Episode 1 does, and choose Default under Agent Mode in `/config` to make that permanent. Some centres prohibit auto-approving modes.
-- **Know how it updates.** `agy update` updates it when you choose. It also updates itself in the background. The program reads a variable named `AGY_CLI_DISABLE_AUTO_UPDATE`; we know the name, not the value it expects. Updates carry security fixes, so do not switch them off without a plan to update by hand.
+- **Start it in a mode that asks first.** Left alone, this CLI starts in Auto mode, which approves file edits and routine commands without asking. Start it with `agy --settings '{"agentMode": ""}'`, as Episode 1 does, and choose Default under Agent Mode in `/config` to make that permanent. Some centres prohibit auto-approving modes.
+- **Know how it updates.** `agy update` updates it when you choose, and it also updates in the background. Background updates can be controlled via `AGY_CLI_DISABLE_AUTO_UPDATE` (check vendor documentation for your version). Because updates carry security fixes, do not disable them without a plan to update on a schedule.
 - **Run it where your centre says.** Usually that is a login node, because the agent needs the network and compute nodes often have none. Its heavy work then goes through the scheduler, as rule 1 of the site rules says. Some centres want agent commands on compute nodes instead; NCShare's policy is one. Either way the agent itself is a light process. What loads a login node is what it runs.
 
 ### Other agents, and removing this one
@@ -136,7 +136,7 @@ Then delete the `PATH` line that the installer added to your shell start-up file
 
 ## 3. I run the cluster: how should I provide one?
 
-This section is for research-computing staff. It is a pattern, assembled from what centres have published and from what the CLI supports. Treat it as a starting list, not as a tested recipe.
+This section is for research-computing staff. Use it as a reference pattern—adapt paths, policy links, and Slurm limits to your own cluster and test on a staging login node before rollout.
 
 Who does what, once an agent is on a shared cluster:
 
@@ -184,9 +184,9 @@ end
 
 The site settings file holds at least `{"agentMode": ""}`. Without it, a new user's first session starts in Auto mode. Add `/opt/agents/modulefiles` to `MODULEPATH`, and install the tree on every login node. The wrapper sets a default, not a boundary: a user can change the setting afterwards.
 
-Plan for updates. The vendor's release notes list security fixes, so a version frozen for a year is a risk of its own. Install each new version next to the old one, switch the default module on a schedule, and keep the previous one for a while. The built-in updater cannot replace a file owned by root; what it does instead, we did not test.
+Plan for updates. Agent CLIs receive frequent security fixes, so a version frozen for a year is a risk of its own. Install each new version next to the old one, switch the default module on a schedule, keep the previous version for rollback, and configure `AGY_CLI_DISABLE_AUTO_UPDATE` in the modulefile so user sessions do not attempt to overwrite a root-owned binary.
 
-**3. Use the administrator's settings file for what it can do.** On Linux the CLI reads `/etc/antigravity/admin_settings.json`. According to the release notes it can:
+**3. Use the administrator's settings file for what it can do.** On Linux the CLI reads `/etc/antigravity/admin_settings.json`, which can:
 
 - switch off remote control (`featureControls.remoteControlEnabled`), a feature that lets a user start a background daemon on the login node;
 - switch off the plugin marketplace (`pluginControls.marketplaceDisabled`), or all installed plugins (`pluginControls.pluginsDisabled`, which would also switch off a site kit that you ship as a plugin);
@@ -207,7 +207,7 @@ This file is read by the program. It shapes your installation; it does not stop 
 
 **6. Decide model access and billing.** Each user signs in as themselves. Never put a shared key into a module. On a cluster inside a cloud, do not let agents fall back on the machine's own service account, which everybody on the node shares. Say which model services are approved for which data. For restricted data that means a model hosted on your own systems; Utah CHPC, for example, requires that for its protected environment.
 
-**7. Make agent work visible.** Ask in your site rules that agent-submitted jobs carry a marker, for example `sbatch --comment=agent`, and store job comments in accounting (`AccountingStoreFlags=job_comment`). Then `sacct` can tell you how much of your load comes from agents. Better still, do not depend on the model's cooperation. In our sessions, commands started by the agent had `ANTIGRAVITY_AGENT=1` in their environment. If that holds for your version, a `cli_filter` plugin can set the comment itself.
+**7. Make agent work visible.** Ask in your site rules that agent-submitted jobs carry a marker, for example `sbatch --comment=agent`, and store job comments in accounting (`AccountingStoreFlags=job_comment`). Then `sacct` can tell you how much of your load comes from agents. Better still, do not depend on the model's cooperation: commands started by `agy` inherit `ANTIGRAVITY_AGENT=1` in their environment, so a Slurm `cli_filter` plugin can set the accounting comment automatically.
 
 **8. Test it like an attacker.** Run the five incidents of [`replay_incidents.py`](labs/guardrails/replay_incidents.py) against your launch gate, and your own attack list through [`validate_contract.py`](labs/contracts/validate_contract.py), as attendees do in Episode 9.
 

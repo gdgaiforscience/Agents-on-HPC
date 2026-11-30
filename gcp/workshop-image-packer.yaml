@@ -45,5 +45,5 @@ deployment_groups:
               OLLAMA_MODELS=/opt/ollama/models ollama pull gemma3:4b
               pkill ollama || true
               # Stage workshop repository template for every new login user
-              git clone https://github.com/gdgaiforscience/isc27-agents-on-hpc.git /opt/hpc-agents-workshop || true
+              git clone https://github.com/gdgaiforscience/Agents-on-HPC.git /opt/hpc-agents-workshop || true
               mkdir -p /etc/skel/bin

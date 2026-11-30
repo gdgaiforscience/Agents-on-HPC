@@ -16,6 +16,9 @@ project:
 website:
   title: "Agents on HPC (ISC 2027)"
   description: "Full-day hands-on ISC 2027 tutorial: get a coding agent to deploy, analyze, adjust, verify, scale and iterate a batch workflow on a Slurm cluster, safely."
+  site-url: "https://gdgaiforscience.github.io/Agents-on-HPC/"
+  repo-url: "https://github.com/gdgaiforscience/Agents-on-HPC"
+  repo-branch: main
   navbar:
     background: "#174EA6"
     foreground: "#FFFFFF"
@@ -36,6 +39,10 @@ website:
             text: "Pacing & Live Demos"
           - href: instructor-gcp-setup.qmd
             text: "GCP Cluster Setup"
+    right:
+      - icon: github
+        href: "https://github.com/gdgaiforscience/Agents-on-HPC"
+        aria-label: GitHub repository
   sidebar:
     style: docked
     search: true

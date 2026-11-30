@@ -72,7 +72,7 @@ deployment_groups:
 
       # Controller exports /home over NFS without needing a 1 TB Filestore instance.
       # Note: nothing here creates /scratch; scripts/workshop_env.sh falls back to $HOME/scratch.
-      # See instructor-gcp-setup.qmd, "Three gaps to close before the event".
+      # See instructor-gcp-setup.qmd for scratch mount options.
       - id: slurm_controller
         source: community/modules/scheduler/schedmd-slurm-gcp-v6-controller
         use:

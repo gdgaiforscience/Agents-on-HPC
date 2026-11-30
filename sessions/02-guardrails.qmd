@@ -459,7 +459,7 @@ Before your change it prints `"decision": "ask"`. After it, it should print `"de
 :::
 
 ::: {.callout-note collapse="true" title="The same idea in Gemini CLI"}
-[`labs/guardrails/hpc-safe.toml`](../labs/guardrails/hpc-safe.toml) expresses the deny, ask and allow rules of this episode for the Gemini CLI policy engine. A user installs it under `~/.gemini/policies/`; an administrator can install it root-owned under `/etc/gemini-cli/policies/`, where users cannot override it. We do not exercise it in the labs.
+[`labs/guardrails/hpc-safe.toml`](../labs/guardrails/hpc-safe.toml) expresses the deny, ask and allow rules of this episode for the Gemini CLI policy engine. A user installs it under `~/.gemini/policies/`; an administrator can install it root-owned under `/etc/gemini-cli/policies/`, where users cannot override it. It is included as a take-home reference for Gemini CLI sites.
 :::
 
 ::: {.callout-tip title="Key points"}

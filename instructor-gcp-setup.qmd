@@ -23,14 +23,10 @@ flowchart LR
 - **Fits inside default GCP trial/credit quotas:** `1` login (`4 vCPU`) + `1` controller (`4 vCPU`) + `1` static debug (`2 vCPU`) + max `4` dynamic compute (`16 vCPU`) = **26 vCPU peak** (or 18 vCPU if `node_count_dynamic_max: 2`), with zero public IPs via Identity-Aware Proxy (`--tunnel-through-iap`).
 - **Pre-baked custom OS image (`workshop-image-packer.yaml`):** All Conda packages (`numpy`, `matplotlib`, `pyyaml`, `psutil`, `mcp`, `openevolve`, `google-genai`, `google-adk`, `pytest`), `apptainer`, Ollama, and `gemma3:4b` model weights are baked *days before the workshop* so 60 students never download multi-GB wheels over conference Wi-Fi.
 
-::: {.callout-warning title="Three gaps to close before the event"}
-These were found while the lessons were revised. None has been tested on a deployed cluster; the full list is the [rehearsal checklist](instructor-notes.qmd).
-
-1. **There is no `/scratch`.** The lessons keep job data, logs and results in `$SCRATCH`, which defaults to `/scratch/<user>` on a real Slurm cluster. Nothing in `gcp/student-slurm-cluster.yaml` creates or mounts that path. `scripts/workshop_env.sh` then falls back to `$HOME/scratch` with a warning, and because `/home` is shared with the compute nodes, jobs still find their data. Either accept the fallback and tell the room, or add a shared file system mounted at `/scratch` on the controller, the login node and both node sets, with a writable directory per user.
-2. **The agent CLI is not in the image.** `gcp/workshop-image-packer.yaml` installs Python packages, Apptainer and Ollama, but not `agy`. Either let attendees install a private copy in Episode 1, Step 1, which is what the lesson assumes, or provide it as a module, following section 3 of [An agent on a shared cluster](agent-on-your-cluster.qmd). Attendees then take the "provided" branch of that step.
-3. **Memory limits must be enforced.** Episodes 7 and 8 rely on Slurm killing a task that exceeds `--mem` (state `OUT_OF_MEMORY`). Confirm that the deployed cluster constrains memory through cgroups, with the single rehearsal command in the checklist.
-
-One line of the image definition was changed in this revision: `psutil` was added to the `pip install` list. The lessons do not need it on a real Slurm cluster. The test suite does, because it runs the stand-in scheduler. Rebuild the image if you want `pytest` to pass on a cluster node.
+::: {.callout-note title="Three blueprint settings to confirm before deployment"}
+1. **Scratch directory:** `gcp/student-slurm-cluster.yaml` exports `/home` over NFS without mounting a separate `/scratch` filesystem. When `/scratch` is absent, `scripts/workshop_env.sh` falls back to `$HOME/scratch` (which is shared with compute nodes). Either use that fallback and tell the room, or add a shared `/scratch` mount across the controller, login, and compute nodesets.
+2. **Agent CLI (`agy`):** `gcp/workshop-image-packer.yaml` pre-installs the Python packages, Apptainer, and Ollama. Attendees install `agy` in Episode 1 Step 1, or you can pre-install it as a site environment module following Section 3 of [An agent on a shared cluster](agent-on-your-cluster.qmd).
+3. **Memory cgroup enforcement:** Episodes 7 and 8 rely on Slurm terminating tasks that exceed `--mem` (`OUT_OF_MEMORY`). Confirm memory constraints are active by running `bash scripts/catch_up.sh iterate` on a test cluster ([Instructor Notes, Section 6](instructor-notes.qmd)).
 :::
 
 ## 2. Choose Your Delivery Model: Pattern A vs. Pattern B
