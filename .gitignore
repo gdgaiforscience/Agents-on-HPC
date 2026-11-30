@@ -1,0 +1,21 @@
+# Python and test caches
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Rendered website
+.quarto/
+_site/
+**/*.quarto_ipynb
+
+# Created while following the lessons
+/AGENTS.md
+/agent_settings.json
+/.agents/
+/jobs/
+openevolve_output/
+data/
+logs/
+*.sif
+
+/.quarto/
