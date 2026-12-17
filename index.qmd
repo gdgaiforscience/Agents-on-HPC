@@ -5,68 +5,62 @@ subtitle: "Hand the job loop to a coding agent, and stay in control (ISC 2027 fu
 
 ![](assets/workshop_banner.png){.hero-banner fig-alt="The loop taught in this workshop as six boxes in a row: 1 Deploy, one small baseline job; 2 Analyze, queue, log and output; 3 Adjust, change the request from evidence; 4 Verify, rerun and check the science is the same; 5 Scale, a throttled array of 100 tasks; 6 Iterate, retry, quarantine and report inside a budget. An arrow leads from Iterate back to Analyze."}
 
-Coding agents have arrived on shared supercomputers, and they work at machine speed. On one production university cluster in 2026, the 19.5% of users who ran agents produced 55.8% of all job submissions, at 20.8 times the human command rate, and exposed 127 API keys in three weeks (Zheng et al., `arXiv:2609.38723`).
+Coding agents run in your terminal, read your files, and execute shell commands at machine speed. On one production university cluster in 2026 (Harvard FASRC; Zheng et al., `arXiv:2609.38723`), the 19.5% of users running agents generated 55.8% of all job submissions at 20.8× the human command rate and exposed 127 API keys in three weeks.
 
-Most people who use batch clusters are not scheduler specialists. They are bioinformaticians, climate modellers and chemists who have written a few job scripts and now need to run a hundred times more.
+Most batch cluster users are domain scientists and research software engineers, not scheduler specialists. On your own disposable Slurm cluster (or local laptop sandbox), this full-day tutorial teaches you how an agent actually runs on HPC, how to fence and ground it, and how to hand off the routine job loop without giving up control.
 
-This full-day, hands-on tutorial is for them. On your own disposable Slurm cluster, you will get a coding agent to do what you do by hand today, and you will stay the one who decides.
+## The six-stage job loop
 
-## The loop you will hand over
-
-Every batch workflow that works went through the same six stages. Today you walk them once with an agent at your side, then let the agent repeat them on its own, inside limits you sign.
+Every batch workflow follows the same loop. Today you walk it once with the agent beside you, then let the agent repeat it inside limits you sign:
 
 | Stage | The agent | You |
 |:--|:--|:--|
 | **1 Deploy** | adapts a job script, validates it, submits one small job | read the diff, approve the submission |
-| **2 Analyze** | waits politely, reads the scheduler's record, the log and the output | check its three sources against your own |
-| **3 Adjust** | changes the request by a rule, from what was measured | check the arithmetic |
-| **4 Verify** | reruns and proves the result is unchanged | read one line: `IDENTICAL SCIENCE` |
-| **5 Scale** | proves one task of the array, then launches 100, ten at a time | approve, then count the outcomes |
-| **6 Iterate** | sorts the failures, retries what can succeed, sets aside what cannot, reports | sign a budget once; audit the log afterwards |
+| **2 Analyze** | polls politely, reads accounting, log and output | check its three sources against your own |
+| **3 Adjust** | updates `--mem` and `--time` from measurements | check the arithmetic |
+| **4 Verify** | reruns and proves the output is unchanged | verify one line: `IDENTICAL SCIENCE` |
+| **5 Scale** | tests one task of the array script, then launches 100 (`%10`) | approve, then count outcomes |
+| **6 Iterate** | classifies failures, retries OOMs once, quarantines bad inputs | sign a budget once; audit the log afterwards |
 
-The agent is never trusted on its word. At every stage there is a small deterministic program that checks its work, and a gate it cannot talk its way past.
+At every stage a small deterministic program checks the agent's work, and a hook gate blocks unapproved or unsafe commands before they run. How much autonomy you grant at home depends on your centre's policy; Episode 8 covers both human-approved and budgeted runs.
 
-How much of this you may do at home depends on your centre. Several HPC centres require a human to approve every job an agent submits, and some prohibit unattended agents. Episode 8 teaches the loop in both forms, and Episode 9 gives you the questions to ask.
+## The workload: 100 messy marine samples
 
-## Your scenario: 100 messy marine samples
+One realistic problem runs through every episode (no biology knowledge needed):
 
-One realistic problem runs through every episode. No biology is needed.
+> A collaborator drops **100 marine metagenomics samples** on your cluster, with a laptop script and a job script from their old cluster. Most samples are small (~70 KB), **six are 600× larger** (46 MB), one is **empty**, and two are **malformed**—all listed as normal in the manifest. You need a k-mer profile for every valid sample and a list of the bad ones.
 
-> A collaborator has dropped **100 marine metagenomics samples** on your cluster, with the script they ran on their laptop and a job script from their old cluster. Most samples are small. **Six are about 600 times larger.** One file is **empty** and two are **malformed**, and nobody told you which. You need a k-mer profile of every sample that can be processed, and a list of the ones that cannot.
+See [Your scenario](scenario.qmd) for the project folder layout, the manual routine, and the three safeguards you build before scaling.
 
-Along the way the workload does what real workloads do: the first resource request is a guess, the measured one is too tight for the big samples, six tasks are killed, three inputs are rejected, and the loop sorts it out.
-
-[Your scenario](scenario.qmd) sets this out on one page: your project folder, the routine you run by hand today, where you want to get to, and the three safeguards that lie between. Read it first; it takes about five minutes.
-
-## What the day contains
+## Day overview
 
 ::: {.workshop-grid}
 
 ::: {.workshop-card}
 ### Get ready (Episodes 0–3)
-Set up your cluster. Find or install an agent, start it in a mode that asks first, and learn the five parts of a task prompt. Fence it with rules, permissions and a launch gate. Ground it with read-only cluster tools and a written procedure.
+Connect to your cluster, understand where the agent and model run, set ask-first mode, install `AGENTS.md` + permission lists + the launch gate, and connect read-only cluster tools and skills.
 :::
 
 ::: {.workshop-card .card-green}
 ### The loop (Episodes 4–8)
-Deploy, Analyze, Adjust, Verify, Scale, Iterate: one job followed from a single smoke test to a 100-task array that finishes itself under a signed budget.
+Walk Deploy, Analyze, Adjust, Verify, Scale, and Iterate from a single baseline job to a 100-task array that finishes itself under a signed budget.
 :::
 
 ::: {.workshop-card .card-red}
 ### Take it home (Episode 9)
-Turn the day into one contract file for your own cluster, have it attacked, and tear everything down.
+Capture your guardrails, data-tier rules, and triage limits in one machine-tested YAML contract, red-team it, and tear down cloud resources.
 :::
 
 ::: {.workshop-card .card-orange}
-### Self-contained extension: optimize the kernel
-Speed up the hot compute loop with OpenEvolve, and harden the evaluator that judges it so speed never breaks science or shared-node limits.
+### Extension: optimize the kernel
+Use OpenEvolve to speed up the hot Python loop, re-measure its cluster memory footprint, and harden the evaluator against reward hacking.
 :::
 
 :::
 
-## Schedule (ISC 2027 fixed slots, 420 minutes)
+## Schedule (ISC 2027, 420 minutes)
 
-Presenters: **Dr. Nathaniel (Nate) Butterworth** (Google) and **Daniel**. Hands-on: 378 minutes (90%). Live demonstrations: 42 minutes (10%).
+Presenters: **Dr. Nathaniel (Nate) Butterworth** (Google) and **Daniel**. Hands-on: 378 minutes (90%). Live demos: 42 minutes (10%).
 
 | Session | Time | Episode | Hands-on | Demo |
 |:--:|:--:|:--|--:|--:|
@@ -78,7 +72,7 @@ Presenters: **Dr. Nathaniel (Nate) Butterworth** (Google) and **Daniel**. Hands-
 | **Morning 2** | `11:30–11:55` | [4. Deploy](sessions/04-deploy.qmd) | 25 | 0 |
 | | `11:55–12:20` | [5. Analyze](sessions/05-analyze.qmd) | 25 | 0 |
 | | `12:20–13:00` | [6. Adjust & Verify](sessions/06-adjust-verify.qmd) (+ Live Demo 2) | 28 | 12 |
-| *Break* | `13:00–14:00` | *Lunch (idle compute nodes switch themselves off)* | | |
+| *Break* | `13:00–14:00` | *Lunch (idle compute nodes shut down automatically)* | | |
 | **Afternoon 1** | `14:00–14:40` | [7. Scale](sessions/07-scale.qmd) | 40 | 0 |
 | | `14:40–16:00` | [8. Iterate](sessions/08-iterate.qmd) (+ Live Demo 3) | 72 | 8 |
 | *Break* | `16:00–16:30` | *Coffee* | | |
@@ -86,36 +80,17 @@ Presenters: **Dr. Nathaniel (Nate) Butterworth** (Google) and **Daniel**. Hands-
 | | `17:25–18:00` | [9. Your cluster's agent contract & teardown](sessions/09-contracts-teardown.qmd) | 35 | 0 |
 | **Total** | **7 hours** | | **378** | **42** |
 
-Joining after lunch? Episode 7 tells you how to catch up in a few minutes.
+Joining after lunch? [Episode 7](sessions/07-scale.qmd) shows how to catch up in a few minutes.
 
-## Who this is for, and what you need
+## Who this is for, and how we work
 
-- **You have** connected to a cluster and run a few Bash, Slurm or PBS job scripts. You can read a short Python function and use `ls`, `cd` and `cat`.
-- **You do not need** any experience with AI agents, with scheduler administration, or with biology. PBS users get a translation table and PBS versions of the job scripts.
-- **Bring** a laptop with a web browser and a Google account. Cloud credits are provided where needed.
-- **You get** your own Slurm cluster on Google Cloud for the day (one always-on test node, four on-demand compute nodes, Apptainer, a ready Python environment), reached from the browser. If the cloud is out of reach, the same lessons run on a laptop with a small stand-in scheduler that is included in the repository.
-
-## How to read an episode
-
-Every episode has the same four parts: **The Spark & Big Picture**, **Hands-On Micro-Steps**, a **Visual / Analytical Check**, and **Play & Extend**. Inside each step you will find, in this order:
-
-1. *Why* the step exists, in a sentence.
-2. A command for your terminal, or a block titled **Copy this prompt to your agent**, followed by why the prompt is shaped the way it is.
-3. What you should see.
-4. **What just happened?**
-5. A green **Checkpoint**. Do not continue until yours matches.
-6. A collapsed **Troubleshooting** box for when it does not.
-
-Three conventions:
-
-- You work in **two terminals**: the *agent terminal*, where the agent runs, and the *check terminal*, which is yours. Every claim the agent makes is checked in the second. On these pages, commands you run have a **solid blue** left bar, prompts you paste to the agent sit in **blue prompt cards**, and expected terminal outputs or diffs have a **dashed grey** left bar.
-- **Example output** in these pages was captured from real runs on the stand-in scheduler, with the user shown as `alice` and scratch shown as `/scratch/alice`. Job IDs, timings and memory figures will differ on your cluster; each checkpoint says which values must match exactly.
-- **Agent reports** are quoted from test runs. Your agent will word things differently. The checkpoint, not the wording, tells you whether it worked.
-
-We use green and red sticky notes: green on your screen means "done, checkpoint matches", red means "please come over".
+- **Prerequisites:** you have submitted a few Slurm or PBS scripts, can read a short Python function, and know `ls`, `cd`, and `cat`. No prior AI agent, admin, or biology experience needed.
+- **Environment:** a laptop with a browser and Google account gives you a disposable GCP Slurm cluster (one always-on `debug` node, four on-demand `compute` nodes, Apptainer, Python). An offline laptop sandbox is included in the repository as a fallback.
+- **Two terminals:** you run the agent in the **agent terminal** and independently verify every claim in your **check terminal**. Prompts sit in blue cards; expected terminal outputs have dashed grey borders; green checkpoints mark when to move on; red sticky notes summon a helper.
+- **Captured examples:** terminal outputs use `alice` and `/scratch/alice` from reference sandbox runs; your job IDs, timings, and agent phrasing will vary, so follow each checkpoint's exact rules.
 
 ## Start here
 
-- **Attendees:** read [Your scenario](scenario.qmd), then begin with [Episode 0](sessions/00-setup.qmd). Keep the [cheat sheet](reference.qmd) open in a spare tab; the [prompt library](prompts.qmd) has every prompt of the day on one page.
-- **Research-computing staff:** [An agent on a shared cluster](agent-on-your-cluster.qmd) covers what users will ask you, and how to provide an agent.
-- **Instructors and helpers:** see [Pacing & Live Demos](instructor-notes.qmd) and [GCP Cluster Setup](instructor-gcp-setup.qmd).
+- **Attendees:** read [Your scenario](scenario.qmd), then open [Episode 0](sessions/00-setup.qmd). Keep the [cheat sheet](reference.qmd) and [prompt library](prompts.qmd) in spare tabs.
+- **HPC staff:** see [An agent on a shared cluster](agent-on-your-cluster.qmd) for institutional rollout, modules, and scheduler limits.
+- **Instructors:** see [Pacing & Live Demos](instructor-notes.qmd) and [GCP Cluster Setup](instructor-gcp-setup.qmd).

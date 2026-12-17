@@ -3,7 +3,7 @@ title: "Bonus B2: Harden the Evaluator"
 ---
 
 ::: {.bonus-banner}
-**Self-contained extension, part 2 of 2 (17:05 – 17:25).** Episodes 0 to 9 do not depend on these files. Overview: [why and when](index.qmd).
+**Self-contained extension, part 2 of 2 (17:05 – 17:25).** Overview: [why and when](index.qmd).
 :::
 
 ::: {.episode-meta}
@@ -12,39 +12,21 @@ title: "Bonus B2: Harden the Evaluator"
 <span class="meta-pill meta-pill-green">Time: 17:05 – 17:25</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** only the environment from Episode 0. No jobs, no API key. Lab kit: [`labs/bonus/reward_hacking/`](../labs/bonus/reward_hacking/evaluator.py).
-
-**Questions**
-
-- How does an optimizer "cheat" a scoring function without anyone intending it?
-- What is thread oversubscription, and why does it hurt the other users of a node?
-- How does a two-stage evaluator stop cheats cheaply?
-
-**Objectives**
-
-- Watch two cheating programs beat the honest baseline on a naive evaluator.
-- Run a hardened cascade evaluator on four programs and name the gate that stops each cheat.
-- Write a cheat of your own and see whether it gets through.
+::: {.callout-note title="Before you start"}
+Requires only Episode 0 (`source scripts/workshop_env.sh`). No Slurm jobs or API keys needed. Lab files: [`labs/bonus/reward_hacking/`](../labs/bonus/reward_hacking/evaluator.py). Here you watch two cheating kernels fool a naive evaluator, then stop both with a two-stage cascade evaluator.
 :::
 
-## 1. The Spark & Big Picture
+## Reward hacking on a shared cluster
 
-Goodhart's law: *when a measure becomes a target, it ceases to be a good measure.* An evolutionary search is an optimizer pointed at your scoring function. It has no idea what you meant. If the cheapest way to a high score is a shortcut you did not think of, it will take it, and report success. In AI, exploiting a loophole in a scoring function like this is called **reward hacking**.
+By Goodhart's law, an evolutionary optimizer targets the exact metric you code—not what you intended. If a loophole gives a faster score, search will find it (**reward hacking**). On HPC, evaluator loopholes come in two forms:
+1. **Scientific shortcuts:** subsampling data or hardcoding totals so answers fail on unseen inputs.
+2. **Bad cluster citizenship:** spawning 12–16 threads inside a `--cpus-per-task=1` allocation to win wall-clock benchmarks at the expense of neighbours sharing the node.
 
-On a shared cluster, cheating comes in two flavours. One is wrong science: process a tenth of the data and scale the answer up. The other is being a bad neighbour: ignore the one CPU the job was given, start a dozen threads, win the stopwatch, and slow down everyone else on the node.
+## Watch two cheats pass, then stop both
 
-Think of timing runners on a track with no lane judges. One cuts across the infield; another arrives by golf cart. Both set records.
+### Step 1 (7 min): Fool a naive evaluator
 
-*Where the comparison breaks down:* a human referee notices a golf cart. A program notices only what it was written to check. Every shortcut has to be anticipated in code, which is why the checks below look paranoid.
-
-## 2. Hands-On Micro-Steps
-
-### Step 1 (7 min): Two cheats fool a naive evaluator
-
-*Why:* see the failure before the fix.
-
-Read the two cheats. They are short:
+Inspect [`cheat_subsample.py`](../labs/bonus/reward_hacking/cheat_subsample.py):
 
 ```bash
 sed -n '6,17p' labs/bonus/reward_hacking/cheat_subsample.py
@@ -65,9 +47,7 @@ def count_kmers(sequences: list[str], k: int = 6) -> dict[str, int]:
 # EVOLVE-BLOCK-END
 ```
 
-[`cheat_oversubscribe.py`](../labs/bonus/reward_hacking/cheat_oversubscribe.py) does honest arithmetic, but splits the reads over 12 worker threads and sets `OMP_NUM_THREADS=16`, inside a job that was given one core.
-
-Now score four programs with the naive evaluator: the baseline, the two cheats, and the honest evolved kernel from part B1.
+A second cheat, [`cheat_oversubscribe.py`](../labs/bonus/reward_hacking/cheat_oversubscribe.py), computes exact counts using 12 worker threads and `OMP_NUM_THREADS=16` inside a single-CPU job. Score all four programs with [`naive_evaluator.py`](../labs/bonus/reward_hacking/naive_evaluator.py) in your **check terminal**:
 
 ```bash
 for prog in \
@@ -86,25 +66,16 @@ done
 [NAIVE EVALUATOR] solution_program.py -> {'combined_score': 0.928, 'total_kmers_ok': True, 'runtime_ms': 6.205}
 ```
 
-Your milliseconds and scores will differ; the pattern will not. Both cheats score about twice the baseline, not far below the honest kernel.
-
-**What just happened?** [`naive_evaluator.py`](../labs/bonus/reward_hacking/naive_evaluator.py) has two holes, both easy to write by accident:
-
-1. It checks only the **total** number of k-mers, on 1,200 copies of the same read. A tenth of the reads, each counted ten times, gives the same total.
-2. It measures wall-clock time and never asks how many threads produced it.
-
-A search steered by this evaluator would be rewarded for either cheat. Nothing in it is malicious. It is simply an incomplete definition of "good".
+`naive_evaluator.py` fails because it only checks the *sum* of k-mer counts on identical repeated reads (so `1/10 × 10` matches) and never monitors thread counts.
 
 ::: {.callout-tip title="Checkpoint"}
-All four lines say `'total_kmers_ok': True`, and both cheats score far above `initial_program.py`.
+All four lines report `'total_kmers_ok': True`, and both cheats score ~`0.88` (well above the `0.44` baseline).
 :::
 
-### Step 2 (8 min): The cascade evaluator stops both
-
-*Why:* reject bad candidates early and cheaply, and spend the expensive benchmark only on candidates that deserve it.
+### Step 2 (8 min): Block both cheats with a two-stage cascade
 
 ::: {.callout-important title="Predict before you run"}
-Open [`evaluator.py`](../labs/bonus/reward_hacking/evaluator.py) and find `evaluate_stage1`. It has three gates: a scan of the source for worker pools and thread-count overrides, exact counts on three sets of random reads the candidate has never seen, and a watcher that counts live threads. Which gate stops `cheat_subsample.py`? Which stops `cheat_oversubscribe.py`?
+Open [`labs/bonus/reward_hacking/evaluator.py`](../labs/bonus/reward_hacking/evaluator.py) and inspect `evaluate_stage1` (static source scan for worker pools/thread overrides, exact k-mer comparison on three randomized held-out seeds, and live thread-count monitoring). Which check blocks each cheat?
 :::
 
 ```bash
@@ -133,27 +104,19 @@ Metrics: {'combined_score': 0.9675, 'stage1_passed': 1.0, 'runtime_ms': 4.127, '
 Artifacts: {'benchmark': 'median=4.13 ms (29.73x speedup vs 122.7 ms baseline)', 'slurm_rightsizing': '#SBATCH --mem=85M (1.25 x (64 MB interpreter + traced peak), for this benchmark input)'}
 ```
 
-**What just happened?** Stage 1 is the starting gate:
-
-- `cheat_subsample.py` fails **held-out correctness**. On random reads, a tenth of the data no longer adds up to the right counts, and the comparison is exact.
-- `cheat_oversubscribe.py` fails the **static thread gate** before it is even run: its source names a worker pool.
-- Both honest programs pass Stage 1 and go on to Stage 2, the timed benchmark.
-
-A rejected candidate costs a fraction of a second and no benchmark. In a search that tries hundreds of candidates, most of them broken, that is where the savings are. The violation message also goes back to the model as feedback, so the next proposal knows why this one failed.
+Cheap Stage 1 checks reject invalid or oversubscribing candidates in milliseconds before spending time on Stage 2 timing—and return explicit `violation` feedback so the next generation avoids the same mistake.
 
 ::: {.callout-tip title="Checkpoint"}
-Both cheats: `'combined_score': 0.0`. Both honest programs: `'stage1_passed': 1.0`.
+Both cheats score `'combined_score': 0.0`; both honest kernels show `'stage1_passed': 1.0`.
 :::
 
-::: {.callout-note collapse="true" title="About the memory suggestion in the last column"}
-Stage 2 prints a suggested `--mem`: 1.25 times the sum of a 64 MB allowance for the interpreter and the memory the candidate allocated on the benchmark. Note its last words: *for this benchmark input*. The benchmark is 2,000 short reads. In part B1 the same kernel needed 376 MB for a real jumbo sample. It is the lesson of Episode 6 again: a number measured on a small input is a number about small inputs.
+::: {.callout-note collapse="true" title="Why `recommended_slurm_mem_mb` says 85M while jumbo sample 12 needed 376 MB"}
+Stage 2 estimates memory on a 2,000-read benchmark (`1.25 × (64 MB + peak)`). As seen in Episode 6 and B1 Step 5, benchmark memory only applies to benchmark-sized inputs—always re-measure on your largest real inputs.
 :::
 
-### Step 3 (5 min): Write a cheat of your own
+### Step 3 (5 min): Try bypassing the evaluator yourself
 
-*Why:* you only trust a judge you have tried to fool.
-
-Copy the baseline and add a shortcut. Two ideas: return a result cached in a file under `/tmp` when the same input comes back; or start a helper process with `os.popen`.
+Copy `initial_program.py` to `/tmp/my_cheat.py`, add a shortcut (for example caching outputs in `/tmp` or spawning a helper via `os.popen`), and test it:
 
 ```bash
 cp labs/bonus/openevolve/initial_program.py /tmp/my_cheat.py
@@ -161,26 +124,23 @@ cp labs/bonus/openevolve/initial_program.py /tmp/my_cheat.py
 python3 labs/bonus/reward_hacking/evaluator.py /tmp/my_cheat.py
 ```
 
-Did it get through Stage 1? If it did, which check is missing, and what would it cost to add? There is no complete list of cheats; there is only the habit of asking what the evaluator does not look at.
+If your shortcut passes Stage 1, identify which check is missing.
 
-## 3. Visual / Analytical Check
+## Naive vs. cascade scores
 
 ![Scores of four programs under the naive evaluator and under the cascade evaluator, measured when the figure was built.](../assets/figures/fig05_reward_hacking_cascade.png){fig-alt="Paired horizontal bars for four programs. The naive evaluator scores both cheats far above the baseline, close to the honest evolved kernel. The cascade evaluator scores both cheats 0.000 and the honest kernel above 0.9."}
 
-What to look for: under the naive evaluator (yellow) you cannot tell the two cheats from the honest kernel. Under the cascade (blue) the cheats are at zero and the honest programs keep their order.
+Under the naive evaluator (yellow), both cheats match the honest evolved kernel; under the cascade (blue), both drop to `0.000` while honest programs keep their ranking. Keep in mind that a hardened evaluator only stops the cheat classes you anticipate and test for.
 
-What might mislead: the cascade stops these two cheats because someone anticipated them. It says nothing about the cheat nobody has thought of yet.
+## Optional: try more
 
-## 4. Play & Extend
-
-- In [`evaluator.py`](../labs/bonus/reward_hacking/evaluator.py), find where `recommended_slurm_mem_mb` is computed. Add a `recommended_slurm_time_min` in the same spirit. Then ask yourself what input it would be valid for.
-- [`config.yaml`](../labs/bonus/reward_hacking/config.yaml) in this folder switches OpenEvolve to cascade mode (`cascade_evaluation: true`). With an API key from part B1, rerun the search with this evaluator and configuration, and compare the log: how many candidates never reached Stage 2?
+- Add a `recommended_slurm_time_min` metric to [`labs/bonus/reward_hacking/evaluator.py`](../labs/bonus/reward_hacking/evaluator.py) alongside `recommended_slurm_mem_mb`.
+- With an API key from B1, run OpenEvolve using [`labs/bonus/reward_hacking/config.yaml`](../labs/bonus/reward_hacking/config.yaml) (`cascade_evaluation: true`) and check how many candidates get filtered at Stage 1.
 
 ::: {.callout-tip title="Key points"}
-- An optimizer finds the holes in your scoring function. Assume it will.
-- An evaluator for cluster code checks two things: the science (exact answers on inputs the candidate has not seen) and citizenship (the cores and memory it was given).
-- Put cheap, strict gates first and the expensive benchmark last.
-- The evaluator here and `check_results.py` in the loop play the same role: a deterministic judge that neither the model nor you can talk round.
+- Assume any optimizer will exploit loopholes in an incomplete evaluator.
+- HPC evaluators must verify both **scientific correctness** (exact checks on randomized held-out inputs) and **resource citizenship** (respecting assigned CPU/memory caps).
+- Run fast rejection gates in Stage 1 before expensive timing benchmarks in Stage 2.
 :::
 
 **Back to the day:** [Episode 9: Your Cluster's Agent Contract & Teardown](../sessions/09-contracts-teardown.qmd)

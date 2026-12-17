@@ -3,7 +3,7 @@ title: "Bonus B1: Evolve the Kernel"
 ---
 
 ::: {.bonus-banner}
-**Self-contained extension, part 1 of 2 (16:30 – 17:05).** Episodes 0 to 9 do not depend on these files. Overview: [why and when](index.qmd).
+**Self-contained extension, part 1 of 2 (16:30 – 17:05).** Overview: [why and when](index.qmd).
 :::
 
 ::: {.episode-meta}
@@ -12,36 +12,19 @@ title: "Bonus B1: Evolve the Kernel"
 <span class="meta-pill meta-pill-green">Time: 16:30 – 17:05</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** the environment from Episode 0 (`source scripts/workshop_env.sh`). Step 5 also needs the dataset from Episode 4, Step 1. Step 4 needs a model API key or the local model; without one, read Step 4 and continue with Step 5. Lab kit: [`labs/bonus/openevolve/`](../labs/bonus/openevolve/initial_program.py).
-
-**Questions**
-
-- How is evolutionary code search different from asking a model to rewrite a function once?
-- What stops the search from "optimizing" the right answer away?
-- Does a faster kernel in a benchmark mean a better job on the cluster?
-
-**Objectives**
-
-- Read the three files of an OpenEvolve run and say what each one is for.
-- Score the baseline kernel and an evolved kernel with the same evaluator.
-- Launch a short OpenEvolve run and find its best program.
-- Plug an evolved kernel into the real pipeline and re-verify one task: speed, memory and identical science.
+::: {.callout-note title="Before you start"}
+Requires `source scripts/workshop_env.sh` (Episode 0). Step 5 also uses the Episode 4 dataset; Step 4 uses an API key or local Ollama (skip Step 4 and inspect `solution_program.py` if you have no key). Lab files: [`labs/bonus/openevolve/`](../labs/bonus/openevolve/initial_program.py).
 :::
 
-## 1. The Spark & Big Picture
+## Why evolve the hot loop
 
-The loop told you where the time goes: six jumbo tasks, 95% of the core-seconds, almost all of it in one Python loop. You could ask your coding agent to "make it faster", once, and hope. Evolutionary search is a different bargain: thousands of small proposals, each one scored by a program, with the best kept and built upon.
+Asking a coding agent to *"make it faster"* once gives you one guess. Evolutionary search tests many small LLM-guided proposals in sequence, scoring each with a deterministic correctness-and-runtime evaluator so only verified speedups survive.
 
-Think of selective breeding with an automated microscope. A model proposes small changes to the code, an evaluator measures each candidate exactly, and an archive keeps the strongest and the most different.
+## Measure, evolve, and test in the real pipeline
 
-*Where the comparison breaks down:* biological mutations are blind. Here every proposal is written by a model that has read the previous candidates and their scores, so the search can make directed jumps, for example from string slicing to bit arithmetic. And unlike nature, you write the definition of "fit". If that definition has a hole, the search will find it. That is part B2.
+### Step 1 (3 min): Verify where runtime goes
 
-## 2. Hands-On Micro-Steps
-
-### Step 1 (3 min): Confirm that the kernel is worth it
-
-*Why:* optimize what you measured, not what you suspect.
+Check the reference sweep metrics in your **check terminal**:
 
 ```bash
 python3 - <<'PY'
@@ -58,11 +41,9 @@ PY
 97 tasks, 85.3 core-seconds; the 6 jumbo tasks used 81.3 s = 95%
 ```
 
-**What just happened?** You read the reference run that ships with the workshop ([`reference_run.json`](../labs/pipeline/reference_run.json)): every task's own stopwatch. If you finished Episode 8, your own shards in `$SCRATCH/kmer_shards/` tell the same story.
+### Step 2 (5 min): Inspect the three OpenEvolve files and score the baseline
 
-### Step 2 (5 min): The three files, and the baseline score
-
-*Why:* OpenEvolve only ever changes what you mark, and only ever believes what your evaluator says.
+View the evolvable block in `initial_program.py`:
 
 ```bash
 sed -n '8,31p' labs/bonus/openevolve/initial_program.py
@@ -95,13 +76,13 @@ def count_kmers(sequences: list[str], k: int = 6) -> dict[str, int]:
 # EVOLVE-BLOCK-END
 ```
 
-| File | Role | The part that protects the science |
+| File | Role | Safety guard |
 |:--|:--|:--|
-| [`initial_program.py`](../labs/bonus/openevolve/initial_program.py) | The starting kernel. Only the marked block may change. | The reference function `reference_count_kmers` sits **outside** the block. |
-| [`evaluator.py`](../labs/bonus/openevolve/evaluator.py) | Runs a candidate, compares its counts with the reference, then times it. | Any difference in counts scores 0, however fast the candidate is. |
-| [`config_gemini.yaml`](../labs/bonus/openevolve/config_gemini.yaml) | Model, iterations, population. | `enforce_evolve_blocks: true` rejects edits outside the block. |
+| [`initial_program.py`](../labs/bonus/openevolve/initial_program.py) | Baseline kernel | `reference_count_kmers` sits outside the evolve block |
+| [`evaluator.py`](../labs/bonus/openevolve/evaluator.py) | Correctness check + median runtime | Any wrong count scores `0.0` |
+| [`config_gemini.yaml`](../labs/bonus/openevolve/config_gemini.yaml) | Model, iterations, population | `enforce_evolve_blocks: true` blocks edits outside the marker |
 
-Score the baseline. This calls no model and costs nothing:
+Score the baseline (no LLM, zero cost):
 
 ```bash
 python3 labs/bonus/openevolve/evaluator.py labs/bonus/openevolve/initial_program.py
@@ -112,24 +93,18 @@ Metrics: {'combined_score': 0.5004, 'correct': 1.0, 'runtime_ms': 89.988, 'speed
 Artifacts: {'runtime_summary': 'median=89.99 ms (speedup=1.00x vs 90.1 ms baseline)', 'memory_summary': 'peak_traced=0.28 MB'}
 ```
 
-Your milliseconds will differ. `correct: 1.0` and a speedup of about 1.0 will not: the baseline is, by definition, as fast as itself. `combined_score` is `speedup / (1 + speedup)`, so 0.5 means "no faster than the baseline" and values near 1 mean "much faster".
+`combined_score = speedup / (1 + speedup)`, so `1.0×` baseline scores `~0.50`.
 
 ::: {.callout-tip title="Checkpoint"}
-`'correct': 1.0` and `'speedup_x'` close to `1.0`.
+`'correct': 1.0` and `'speedup_x'` near `1.0`.
 :::
 
-### Step 3 (5 min): What an evolved kernel looks like
+### Step 3 (5 min): Score a vectorized evolved kernel
 
-*Why:* see where the search ends up before you watch it start.
-
-[`solution_program.py`](../labs/bonus/openevolve/solution_program.py) is the kind of kernel longer runs converge to. Three ideas replace the string slicing:
-
-1. Join all reads with an `N` between them, so that no window can span two reads.
-2. Translate the letters to the numbers 0 to 3 with a lookup table (anything else becomes "invalid").
-3. Pack each 6-letter window into one 12-bit integer by shifting, and count all 4,096 possible values in one pass with `numpy.bincount`.
+[`solution_program.py`](../labs/bonus/openevolve/solution_program.py) shows what longer OpenEvolve runs converge to: joining reads with `N` separators, mapping `{A,C,G,T}` to `0..3` via a lookup table, bit-packing 6-mers into 12-bit integers, and counting with `numpy.bincount`.
 
 ::: {.callout-important title="Predict before you run"}
-(a) Roughly how much faster will it be on the evaluator's benchmark: 2×, 10×, 30×? (b) Reads contain the letter `N`. Will the counts still be exactly equal to the reference?
+Roughly how much faster will it run on the benchmark (2×, 10×, 30×), and will reads containing `N` still match the reference counts exactly?
 :::
 
 ```bash
@@ -141,13 +116,11 @@ Metrics: {'combined_score': 0.9695, 'correct': 1.0, 'runtime_ms': 2.909, 'speedu
 Artifacts: {'runtime_summary': 'median=2.91 ms (speedup=31.73x vs 92.3 ms baseline)', 'memory_summary': 'peak_traced=2.95 MB'}
 ```
 
-**What just happened?** About 30 times faster on this machine, and still `correct: 1.0`: the evaluator compared every count with the reference before it looked at the clock. Look at one more number, though: `peak_mem_mb` went from 0.28 to 2.95. Remember it for Step 5.
+Notice it achieves ~30× speedup with `correct: 1.0`, while `peak_mem_mb` jumped from `0.28` to `2.95 MB`—keep that in mind for Step 5.
 
-### Step 4 (9 min): Run OpenEvolve yourself
+### Step 4 (9 min): Run 8 OpenEvolve iterations on `debug`
 
-*Why:* this is the "how". Eight iterations take a few minutes and show you every moving part.
-
-OpenEvolve talks to models through an OpenAI-compatible client adapter—even when calling Google Gemini or a local Gemma server on your compute node—so the key variable is always named `OPENAI_API_KEY`. Store the key in a file only you can read. `read -s` keeps it off the screen and out of your shell history, and `umask 077` makes the file private:
+OpenEvolve uses an OpenAI-compatible API adapter (`OPENAI_API_KEY` even for Gemini or local Ollama). Store your short-lived workshop key safely with `umask 077` so it stays out of shell history and world-readable files:
 
 ```bash
 read -rsp "Paste your API key, then press Enter: " KEY && echo
@@ -156,9 +129,7 @@ unset KEY
 source ~/.isc_env
 ```
 
-The last line puts the key into the environment of this terminal. `srun` copies that environment into the job, which is how OpenEvolve gets the key on the debug node. It also means that every job you submit from this terminal carries the key. Use a key that expires tonight, and close this terminal when you have finished the bonus module.
-
-Now launch a short run on the debug node. The three positional pieces are the program, the evaluator and the configuration:
+(`srun` forwards your environment to `debug`; close this shell after the bonus module and revoke the key at teardown.) Launch 8 iterations on `debug`:
 
 ```bash
 srun --partition=debug --cpus-per-task=2 openevolve-run \
@@ -169,7 +140,7 @@ srun --partition=debug --cpus-per-task=2 openevolve-run \
   --output "$SCRATCH/openevolve_demo"
 ```
 
-While it runs, the log shows one line per iteration with the candidate's metrics. When it finishes, the best program and its scores are in the output folder:
+Inspect and score the best candidate:
 
 ```bash
 ls "$SCRATCH/openevolve_demo/best"
@@ -180,46 +151,28 @@ python3 labs/bonus/openevolve/evaluator.py "$SCRATCH/openevolve_demo/best/best_p
 best_program.py  best_program_info.json
 ```
 
-The second command scores your evolved program with the same evaluator as Steps 2 and 3.
-
-**What just happened?** Eight times over, OpenEvolve sent the marked block and the scores of earlier candidates to the model, received a small change, applied it, and ran your evaluator on the result. Search is not deterministic: after only eight iterations your best program may be the baseline itself, a modest improvement, or already a vectorized kernel. All three are normal. Step 5 works with the reference result either way.
+Because search is stochastic, 8 iterations may keep the baseline or find an intermediate speedup; Step 5 works either way using `solution_program.py`.
 
 ::: {.callout-tip title="Checkpoint"}
-`$SCRATCH/openevolve_demo/best/best_program.py` exists, and the evaluator reports `'correct': 1.0` for it. A candidate with wrong counts can never become "best", because it scores 0.
+`$SCRATCH/openevolve_demo/best/best_program.py` exists and evaluates with `'correct': 1.0`.
 :::
 
-::: {.callout-note collapse="true" title="No API key, or data that may not leave the cluster? Use the local model"}
-The only lines that differ between [`config_gemini.yaml`](../labs/bonus/openevolve/config_gemini.yaml) and [`config_gemma_local.yaml`](../labs/bonus/openevolve/config_gemma_local.yaml) are the endpoint and the model:
-
-```yaml
-# Cloud model:
-llm:
-  api_base: "https://generativelanguage.googleapis.com/v1beta/openai/"
-  models: [{name: "gemini-2.5-flash", weight: 0.7}, {name: "gemini-2.5-flash-lite", weight: 0.3}]
-
-# Local open-weight model served by Ollama on the compute node:
-llm:
-  api_base: "http://localhost:11434/v1"
-  models: [{name: "gemma3:4b", weight: 1.0}]
-```
-
-On the workshop cluster, [`run_openevolve.sbatch`](../labs/bonus/openevolve/run_openevolve.sbatch) starts the local model server and OpenEvolve inside one job, so no prompt or code leaves the cluster. Point its `--output` line at your scratch directory as you did in Episode 4, then submit it with `sbatch`. A small local model proposes weaker changes than a large hosted one; expect less progress per iteration.
+::: {.callout-note collapse="true" title="No API key or restricted data? Use local Ollama"}
+[`config_gemma_local.yaml`](../labs/bonus/openevolve/config_gemma_local.yaml) points `llm.api_base` to `http://localhost:11434/v1` (`gemma3:4b`). On the workshop cluster, edit `--output` in [`run_openevolve.sbatch`](../labs/bonus/openevolve/run_openevolve.sbatch) and submit via `sbatch` so prompts never leave the node.
 :::
 
-::: {.callout-warning collapse="true" title="Troubleshooting: the OpenEvolve run"}
+::: {.callout-warning collapse="true" title="Troubleshooting: OpenEvolve"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| An authentication error (401 or "API key not valid") | `OPENAI_API_KEY` is not set in this terminal. | `source ~/.isc_env`, then rerun. |
-| A "model not found" error | The model names in the configuration are out of date. | Ask an instructor for the current names and edit `models:` in the YAML file. |
-| `openevolve-run: command not found` | Python environment not loaded. | `source scripts/workshop_env.sh` |
-| The run seems stuck on one iteration | The model call is slow or rate-limited. | Wait a minute. If nothing moves, stop it with Ctrl+C; finished iterations are already saved under `checkpoints/`. |
+| 401 / invalid key | `OPENAI_API_KEY` missing. | `source ~/.isc_env` and rerun. |
+| Model not found | Outdated model name in YAML. | Update `models:` per instructor guidance. |
+| `openevolve-run: command not found` | Env not sourced. | `source scripts/workshop_env.sh`. |
+| Stuck on one iteration | API rate limit or slow call. | Wait or `Ctrl+C`; completed steps are saved under `checkpoints/`. |
 :::
 
-### Step 5 (6 min): Back into the loop: plug the kernel into the real pipeline
+### Step 5 (6 min): Plug the evolved kernel into `kmer_pipeline.py`
 
-*Why:* a benchmark is not a job. The question that matters is what the new kernel does to a real task on the cluster.
-
-The worker accepts a replacement kernel with `--kernel-file`: any Python file that defines `count_kmers(sequences, k)`. Run jumbo task 12 twice, once with the built-in loop and once with the evolved kernel, each as one small job step on the debug node:
+Test `solution_program.py` on real jumbo sample `12` (46 MB) on `debug` via `--kernel-file`:
 
 ```bash
 srun --partition=debug --mem=1G python3 labs/pipeline/kmer_pipeline.py \
@@ -233,7 +186,7 @@ srun --partition=debug --mem=1G python3 labs/pipeline/kmer_pipeline.py \
 ```
 
 ::: {.callout-important title="Predict before you compare"}
-The evaluator said "about 30 times faster". For this whole task, which also has to read and parse a 46 MB file: how much faster do you expect? And what do you expect for its peak memory: lower, the same, or higher?
+The micro-benchmark showed ~30× speedup. Including 46 MB FASTQ I/O and parsing, how fast will the whole task be, and will peak memory go up or down?
 :::
 
 ```bash
@@ -250,48 +203,35 @@ python3 labs/pipeline/check_results.py --compare \
 RESULT: IDENTICAL SCIENCE
 ```
 
-(The first two lines are printed by the two `srun` commands.)
-
-**What just happened?** Three results, and the third is the one a benchmark would have hidden:
-
-1. **Same science.** All eight science fields are identical, on a real 180,000-read sample.
-2. **14 times faster** for the whole task: 13.0 s down to 0.9 s.
-3. **More than twice the memory:** 170 MB up to 376 MB. The vectorized kernel holds every read, and several arrays as long as all reads together, in memory at once.
-
-Under the loop's retry request of 256 MB, this task would be killed. The evolved kernel is not a drop-in replacement for the job; it is a new program. It re-enters the loop where every program does: one small job, measure, adjust the request, verify, and only then scale.
+Whole-task runtime dropped **14×** (`13.0 s` → `0.9 s`) with identical science, **but peak memory jumped 2.2× (`170.4 MB` → `376.0 MB`)** because the vectorized NumPy arrays hold the concatenated sequences in RAM simultaneously. Running this kernel under Episode 8's `256M` request would `OUT_OF_MEMORY`—an optimized kernel is a new program that must re-enter Deploy → Analyze → Adjust → Verify before scaling.
 
 ::: {.callout-tip title="Checkpoint"}
-`RESULT: IDENTICAL SCIENCE`, a run time many times lower, and a peak memory roughly twice as high for the evolved kernel.
+`RESULT: IDENTICAL SCIENCE`, ~14× lower `elapsed_s`, and ~2.2× higher `peak_rss_mb`.
 :::
 
-### Live Demo 4 (7 min, 16:58 – 17:05): When one evaluation takes minutes
+### Live Demo 4 (7 min, 16:58 – 17:05): Distributed Slurm evaluations
 
-Watch the instructors run the same three files where each candidate needs a real job to evaluate: OpenEvolve dispatches evaluations to Slurm workers on the `compute` partition, while a local `gemma3:12b` model on the GPU partition writes the proposals. No traffic leaves the cluster.
+Watch the instructors run OpenEvolve dispatching candidate evaluations to Slurm `compute` nodes while a local `gemma3:12b` instance on the GPU partition proposes edits with zero external network traffic.
 
-## 3. Visual / Analytical Check
+## Faster code can double memory
 
-![Left: runtime of the pure-Python baseline vs. the vectorized NumPy kernel on the evaluator benchmark across four input sizes. Right: whole-task peak memory on real jumbo sample_012—14x faster, but 2.2x memory (376 MB), crossing above Episode 8's 256 MB retry limit.](../assets/figures/fig04_openevolve_speedup.png){fig-alt="Two panels. Left: runtime in milliseconds for 300 to 2,400 reads; the pure-Python baseline grows steeply while the NumPy kernel stays near zero. Right: bar chart of whole-task peak memory on jumbo sample_012 rising from 170 MB (13.0 s) to 376 MB (0.9 s), above the 256 MB retry ceiling."}
+![Left: runtime of the pure-Python baseline vs. the vectorized NumPy kernel on the evaluator benchmark across four input sizes. Right: whole-task peak memory on jumbo sample_012—14x faster, but 2.2x memory (376 MB), crossing above Episode 8's 256 MB retry limit.](../assets/figures/fig04_openevolve_speedup.png){fig-alt="Two panels. Left: runtime in milliseconds for 300 to 2,400 reads; the pure-Python baseline grows steeply while the NumPy kernel stays near zero. Right: bar chart of whole-task peak memory on jumbo sample_012 rising from 170 MB (13.0 s) to 376 MB (0.9 s), above the 256 MB retry ceiling."}
 
-What to look for: in Panel A the speedup grows with input size because NumPy's fixed startup cost is amortized. In Panel B you see why benchmark time alone is never enough on a batch cluster:
+| Jumbo task 12 | Built-in loop | Evolved NumPy kernel | Change |
+|:--|:--:|:--:|:--|
+| Runtime | 13.0 s | 0.9 s | 14× faster |
+| Peak memory | 170 MB | 376 MB | 2.2× higher |
+| Fits `256M` retry limit? | Yes | **No** | Must re-size `--mem` |
+| Science fields | Reference | Identical | — |
 
-| Jumbo task 12, whole job step | Built-in loop | Evolved kernel | Change |
-|:--|--:|--:|:--|
-| Run time | 13.0 s | 0.9 s | 14× faster |
-| Peak memory | 170 MB | 376 MB | 2.2× more |
-| Fits the 256 MB retry request? | yes | **no** | request must be re-measured |
-| Science fields | reference | identical | |
+## Optional: try more
 
-## 4. Play & Extend
-
-- Close the loop on the new kernel with your agent: *"Using the hpc-job-loop and slurm-job-array skills, propose (do not submit) the --mem you would request for an array that uses --kernel-file labs/bonus/openevolve/solution_program.py, from the two measurements in $SCRATCH/kernel_trial. Show the arithmetic with the Episode 6 rule."*
-- Check the edge cases by hand: for `k` of 5 and 7 and the reads `["ACGT", "AAACCCGGGTTT", "NNNNN", "ACGTNACGTACGT"]`, does `solution_program.count_kmers` equal `initial_program.reference_count_kmers`?
-- If you ran Step 4: open `$SCRATCH/openevolve_demo/best/best_program.py`. Which of the three ideas from Step 3, if any, did eight iterations find?
+- Ask your agent (without submitting): *"Using `hpc-job-loop` and `slurm-job-array`, compute the `--mem` request for an array using `labs/bonus/openevolve/solution_program.py` from the Episode 6 rule and `$SCRATCH/kernel_trial`."*
+- Verify edge cases (`["ACGT", "AAACCCGGGTTT", "NNNNN", "ACGTNACGTACGT"]` at `k=5` and `k=7`) between `solution_program.count_kmers` and `initial_program.reference_count_kmers`.
 
 ::: {.callout-tip title="Key points"}
-- Optimize the code your measurements point at: small, hot, and with an exact right answer.
-- Keep the reference and all constants outside `# EVOLVE-BLOCK`, and set `enforce_evolve_blocks: true`.
-- The evaluator decides everything. Correctness first, speed second.
-- A faster kernel is a new program with a new resource profile. Take it through Deploy, Analyze, Adjust and Verify before you scale it.
+- Target small, hot kernels with exact verification criteria, keeping reference implementations outside `# EVOLVE-BLOCK`.
+- Benchmarks measure micro-kernel speed, not cluster memory footprints; always re-measure whole-task RSS and re-adjust `--mem` before scaling.
 :::
 
 **Next:** [B2. Harden the evaluator](02-harden-the-evaluator.qmd)

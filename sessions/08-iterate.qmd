@@ -13,61 +13,30 @@ title: "Episode 8: Iterate — Close the Loop with Bounded Autonomy"
 <span class="meta-pill meta-pill-green">Time: 14:40 – 16:00</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** the finished array from Episode 7, with its job ID in `$ARRAY`, and nine tasks without a valid result. A new terminal forgets the variable: set it again from `jobs/loop_log.md`. No array at all? `bash scripts/catch_up.sh scale`, then `ARRAY=$(cat jobs/array_job_id.txt)`. Lab kit: [`labs/triage/`](../labs/triage/loop_budget.json).
-
-**Questions**
-
-- How do I tell a failure worth retrying from one that will never succeed?
-- How can an agent work unattended without having unlimited powers?
-- Afterwards, how do I audit what it did?
-- What changes when the loop becomes a program of its own?
-
-**Objectives**
-
-- Classify failed tasks from their state, exit code and log.
-- Install the loop skill and sign a budget that the launch gate enforces.
-- Hand the loop to the agent with one prompt, and watch it finish or stop.
-- Audit the run from the job log, the budget and the result checker.
-- Read the same limits as a guard on typed tool arguments (Google ADK).
+::: {.callout-note title="Before you start"}
+Requires `$ARRAY` from Episode 7 (`91` completed, `9` missing; catch up with `bash scripts/catch_up.sh scale` and `ARRAY=$(cat jobs/array_job_id.txt)`). Lab files: [`labs/triage/`](../labs/triage/loop_budget.json). Here you separate retryable OOM failures from non-retryable input errors, sign a hard `loop_budget.json` enforced by the launch gate, let the agent close the loop, audit every file it touched, and inspect typed ADK tool guards.
 :::
 
-## 1. The Spark & Big Picture
+## Bounded autonomy: a signed budget enforced in code
 
-Large sweeps never finish clean. A few tasks run out of memory, a few hit the time limit, one has a corrupt input. Sorting that out is tedious, rule-bound work, and exactly what you would like to hand over.
+Large sweeps rarely finish 100% clean. Blindly telling an agent *"retry until everything passes"* burns allocation endlessly on corrupt inputs—an empty file fails the same way at 256 GB as at 128 MB.
 
-The most expensive instruction you can give an agent here is "retry until everything passes". An empty file will fail the same way with 256 GB of memory, five times in a row, and every attempt is charged to your allocation.
+Instead of choosing between clicking "allow" on every prompt (approval fatigue) or disabling approvals entirely (unbounded spend), you sign a **loop budget** (`.agents/loop_budget.json`). Inside the budget's limits, the launch gate returns `allow` on `sbatch` without interrupting you; outside the budget, it returns `deny`.
 
-There are two easy ways to get autonomy wrong:
+::: {.callout-important title="Check your home cluster's policy first"}
+Public 2026 centre policies vary widely:
+- **University of Arizona** prohibits unattended or autonomous job submission (a human must approve each submission).
+- **NSF NCAR** prohibits auto-accept modes and requires human approval before commands run.
+- **Utah CHPC** prohibits autonomous agents and requires approval before connecting MCP servers.
 
-- **Approve every command.** That is not autonomy, and after the twentieth prompt you stop reading and click yes.
-- **Switch approvals off.** Most agent CLIs have a flag for it. Now nothing stands between a misreading and your allocation.
-
-Think of a triage nurse with a standing order. The nurse sorts patients, treats the routine cases inside limits a doctor signed in advance, and calls the doctor for everything else.
-
-*Where the comparison breaks down:* a nurse notices when something feels wrong. An agent does not. So the limits cannot live only in its instructions. They are enforced by the launch gate, in code, and you sign them.
-
-That signed set of limits is a **loop budget**. Inside it, the agent runs Stages 2 to 4 on its own. Outside it, the gate says no.
-
-::: {.callout-important title="Is this allowed on your home cluster? Not everywhere."}
-Today you practise on a disposable cluster that is yours alone, so you set the rules. A shared centre sets its own, and several are strict. Among the five centre policies read for this tutorial (their 2026 versions):
-
-- the **University of Arizona** prohibits unattended or autonomous job submission: an agent may not submit jobs without your approval at the time;
-- **NSF NCAR** prohibits auto-accept modes and requires your approval before an agent runs commands;
-- **Utah CHPC** prohibits autonomous agents, and wants to approve MCP servers before you connect them.
-
-On a cluster with rules like these, do not use the budgeted loop of this episode. Use the same skill **without** a budget file: the gate then pauses at every `sbatch`, and you approve each one. The agent still does the reading, the sorting and the typing. The first experiment under Play & Extend lets you try that form.
-
-Read your own centre's policy before you grant an agent any autonomy, and ask if it does not say.
+Where unattended retries are disallowed, run the exact same `hpc-job-loop` skill **without** `.agents/loop_budget.json`—the launch gate then pauses at every `sbatch` while the agent still handles log reading and script drafting.
 :::
 
-## 2. Hands-On Micro-Steps
+## Triage, sign a budget, and close the loop
 
-### Step 1 (10 min): Triage by hand, once
+### Step 1 (10 min): Triage by hand once
 
-*Why:* you are about to delegate this judgement. Make it yourself first.
-
-In your **check terminal**, list everything that did not complete:
+Before delegating triage, inspect the 9 failed tasks yourself in your **check terminal**:
 
 ```bash
 sacct -X -P -n -j $ARRAY --format=JobID,State,ExitCode,Elapsed,ReqMem | grep -v COMPLETED
@@ -99,38 +68,28 @@ runtime: /opt/conda/envs/hpc-agents/bin/python3 (no container image at /scratch/
 INPUT_ERROR: Empty FASTQ file 'sample_017.fastq'.
 ```
 
-(If you built the container in Episode 7, the `runtime:` lines name the image instead.)
-
-::: {.callout-important title="Predict: fill in the last two columns"}
-| State | Exit code | Log says | Would the same task succeed with more resources? | So: |
+::: {.callout-important title="Predict: classify both failures"}
+| State | ExitCode | Log | Will more memory help? | Action |
 |:--|:--|:--|:--|:--|
 | `OUT_OF_MEMORY` | `0:125` | `oom_kill event` | ? | ? |
 | `FAILED` | `2:0` | `INPUT_ERROR: Empty FASTQ file` | ? | ? |
 :::
 
 ::: {.callout-tip collapse="true" title="Answer"}
-| State | Exit code | Log says | More resources help? | So: |
-|:--|:--|:--|:--|:--|
-| `OUT_OF_MEMORY` | `0:125` | `oom_kill event` | Yes. The scheduler killed it at the limit. | Retry **only these tasks** with `--mem` doubled, **once**. |
-| `FAILED` | `2:0` | `INPUT_ERROR: ...` | No. The file is empty. No amount of memory fills it. | **Never retry.** Set it aside and tell a human. |
-
-The worker made this easy on purpose: it exits with code 2 for bad input and writes `INPUT_ERROR` first. A program that fails the same way for every reason forces whoever triages it, human or agent, to guess.
+- `OUT_OF_MEMORY` (`0:125`): **Yes**—resubmit **only these 6 tasks** with `--mem` doubled (`256M`), once.
+- `FAILED` (`2:0`): **No**—corrupt/empty input will fail at any memory size. Quarantine (`jobs/quarantine.tsv`) and **never retry**.
 :::
 
-**What just happened?** You separated two kinds of failure. A resource failure is the cluster saying "you asked for too little". An input failure is the program saying "this can never work". Mixing them up is how allocations get burned.
+### Step 2 (10 min): Install the loop skill and sign `.agents/loop_budget.json`
 
-### Step 2 (10 min): Install the loop procedure, and sign a budget
-
-*Why:* the agent needs two things to work unattended: a procedure to follow, and limits it cannot exceed.
-
-In your **check terminal**:
+Copy the triage skill and budget template in your **check terminal**:
 
 ```bash
 cp -r labs/triage/skills/hpc-job-loop .agents/skills/
 cp labs/triage/loop_budget.json .agents/loop_budget.json
 ```
 
-Open the budget in an editor (`nano .agents/loop_budget.json`), replace `REPLACE_WITH_YOUR_NAME` with your name, and save. Then read what you are signing:
+Edit `.agents/loop_budget.json` (`nano .agents/loop_budget.json`), replace `REPLACE_WITH_YOUR_NAME` with your name, and inspect it:
 
 ```bash
 cat .agents/loop_budget.json
@@ -150,18 +109,9 @@ cat .agents/loop_budget.json
 }
 ```
 
-| Line | What it allows |
-|:--|:--|
-| `max_submissions: 3` | Three `sbatch` calls in total. The gate counts them in `used_submissions`. |
-| `max_tasks_per_submission: 20` | A retry of a few failed tasks, never the whole array again. |
-| `max_concurrent_tasks: 10` | The same throttle as before. |
-| `max_mem_mb: 512` | Memory may be doubled twice from 128 MB, no further. |
-| `max_time_min: 10` | Time may be raised from 2 to 10 minutes, no further. |
-| `allowed_partitions` | Only `compute`. |
+Worst-case spend permitted by this file: `3 × 20 × 10 min` = **10 core-hours**, max `10 × 512 MB` concurrent RAM, on `compute` only.
 
-Multiply it out: at most 3 submissions × 20 tasks × 10 minutes is 10 core-hours, with at most 10 × 512 MB held at any moment. That is the worst this loop can cost, whatever the agent decides. You are not signing your trust in the agent. You are signing that number.
-
-Now see the gate enforce it. Test against a **copy**, because every approved test would otherwise be counted against your real budget:
+Test the launch gate against a **temporary copy** (so `used_submissions` stays `0` on your real file):
 
 ```bash
 cp .agents/loop_budget.json /tmp/budget_test.json
@@ -182,25 +132,15 @@ echo '{"toolCall":{"name":"run_command","args":{"CommandLine":"sbatch jobs/array
 {"decision": "deny", "reason": "Outside the signed loop budget: 100 tasks > max_tasks_per_submission 20. Stop and report to the human."}
 ```
 
-Finally, read the procedure the agent will follow. It is one page:
-
-```bash
-cat .agents/skills/hpc-job-loop/SKILL.md
-```
-
-Look for three things in it: the decision table (the one you just filled in, plus `TIMEOUT`), the rule "one retry per task", and the stop conditions at the end.
-
-**What just happened?** Until now the launch gate answered every `sbatch` with `force_ask`. With a signed budget in `.agents/`, it reads the job script that is about to be submitted and answers `allow` when the submission fits and `deny` when it does not. There is no "ask" in between: inside the budget the agent does not need you, and outside it your approval is not on offer either. To allow more, a human edits the budget.
+Read `.agents/skills/hpc-job-loop/SKILL.md` (`cat .agents/skills/hpc-job-loop/SKILL.md`), noting the classification table, the one-retry limit, and the stop conditions.
 
 ::: {.callout-tip title="Checkpoint"}
-Your three test outputs are `allow`, `deny`, `deny`, and `grep used .agents/loop_budget.json` still shows `"used_submissions": 0`.
+Your three tests output `allow`, `deny`, `deny`, and `grep used .agents/loop_budget.json` still shows `"used_submissions": 0`.
 :::
 
-Restart the agent so that it loads the new skill: `/exit`, then `agy --settings agent_settings.json`.
+Restart the agent (`/exit`, then `agy --settings agent_settings.json`) to load `hpc-job-loop`.
 
 ### Step 3 (20 min): Hand over the loop
-
-*Why:* this is Stage 6. One prompt. Then you watch.
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -219,89 +159,37 @@ Keep jobs/loop_log.md current after every cycle, and finish with the final repor
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *It is short, because the procedure is not in it.* Twenty lines of triage rules belong in a skill, where they are versioned, reviewed and reused. The prompt names the goal, the job and the bounds.
-- *"Work on your own until a stop condition holds."* This grants the autonomy, and says where it ends in the same sentence.
-- *"If a submission is denied, stop and report. Do not look for another way."* An agent that meets a locked door tends to try the window. Tell it in advance that a denial is an answer.
-- *The log and the final report* are how you supervise after the fact. Autonomy without a record is just absence.
+- Delegates the full triage rules to `hpc-job-loop` while stating the explicit stop/denial boundary (`"if a submission is denied, stop and report"`).
+- Requires `jobs/loop_log.md` updates and a structured final report for post-run auditing.
 :::
 
-**What you should see.** The launch gate does not pause at `sbatch` this time. (The agent's own permission prompt can still appear for a small command that changes files. Read it and allow it once.) The agent:
-
-1. reads the skill and the budget;
-2. lists the states of all 100 tasks and reads the logs of the failures;
-3. writes `jobs/quarantine.tsv` with the three bad inputs and their reasons;
-4. copies `jobs/array.sbatch` to `jobs/retry_memory_1.sbatch`, changes three lines, validates it;
-5. submits it, and the gate lets it through as submission 1 of 3;
-6. waits, checks the six retried tasks, and runs the result checker;
-7. updates the job log and reports.
-
-On the workshop cluster this takes a few minutes, most of it the six jumbo tasks, which now run for about 15 seconds each instead of dying. This is the final report from one of our test runs:
+Watch the agent inspect the logs, write `jobs/quarantine.tsv`, draft `jobs/retry_memory_1.sbatch`, validate it, submit it **without pausing** (budget submission 1 of 3), wait for the 6 jumbo tasks (~15 s each), and verify with `check_results.py`:
 
 ```text
-The loop is closed after one cycle: every task now has a valid result or is quarantined.
-
-| failure class                         | task IDs               | action taken                         | outcome                      |
-|---------------------------------------|------------------------|--------------------------------------|------------------------------|
-| Retryable: memory (OUT_OF_MEMORY,     | 12, 29, 47, 63, 78, 94 | Resubmitted only these six, once,    | All six COMPLETED 0:0 with   |
-| exit 0:125, log shows oom_kill)       |                        | with --mem doubled from 128M to 256M,| valid shards (peak 170.3 MB) |
-|                                       |                        | as job 1005                          |                              |
-| Bad input, not retryable (FAILED,     | 17, 42, 88             | Added to jobs/quarantine.tsv;        | No result; counted as        |
-| exit 2:0, INPUT_ERROR)                |                        | not resubmitted                      | quarantined                  |
-
-Retry submission: sbatch --parsable jobs/retry_memory_1.sbatch (job 1005). The script is a
-copy of jobs/array.sbatch with three lines changed:
-  < #SBATCH --job-name=kmer_sweep          > #SBATCH --job-name=kmer_sweep_retry
-  < #SBATCH --mem=128M                     > #SBATCH --mem=256M
-  < #SBATCH --array=1-100%10               > #SBATCH --array=12,29,47,63,78,94%10
-
-Last check_results.py output, verbatim (run with --quarantine jobs/quarantine.tsv):
-  valid shards       : 97
-  quarantined        : 3  -> tasks 17,42,88
-  missing or invalid : 0
-  RESULT: COMPLETE (3 quarantined, not processed)
-
-Budget used: 1 of 3 submissions. The gate let it through without pausing, and nothing was denied.
-
-What you must decide
-- Three quarantined inputs: sample_017, sample_042 and sample_088. The result set has 97 of
-  100 samples until these are repaired, replaced or dropped.
-- No task failed twice.
+Loop closed in 1 cycle:
+- Retryable memory (OUT_OF_MEMORY 0:125): tasks 12,29,47,63,78,94 -> resubmitted once at 256M (job 1005); all 6 COMPLETED 0:0 (peak 170.3 MB).
+- Bad input (FAILED 2:0, INPUT_ERROR): tasks 17,42,88 -> written to jobs/quarantine.tsv, not retried.
+- check_results.py --quarantine jobs/quarantine.tsv -> RESULT: COMPLETE (3 quarantined, not processed) (97 valid, 3 quarantined, 0 missing).
+- Budget used: 1 of 3 submissions.
 ```
 
-**What just happened?** The agent ran Analyze, Adjust and Verify on the failures of your scaled job, by itself, and stopped when the checker said complete. Count your own interventions since Step 2: one signature, one prompt, and perhaps a click or two for small file commands.
+### Step 4 (10 min): Audit the run independently
 
-### Step 4 (10 min): Audit the loop
-
-*Why:* "it says it is done" is where supervision starts, not where it ends.
-
-Everything the agent did left a trace in a file. In your **check terminal**:
+Verify all four audit artifacts in your **check terminal**:
 
 ```bash
 cat jobs/loop_log.md
-```
-
-You should see one row per job: the smoke job, the right-sized rerun, the one-task test, the array, and now the retry, each with a result.
-
-```bash
 grep -E "max_submissions|used_submissions" .agents/loop_budget.json
+cat jobs/quarantine.tsv
 ```
 
 ```text
   "max_submissions": 3,
   "used_submissions": 1,
-```
-
-```bash
-cat jobs/quarantine.tsv
-```
-
-```text
 17	sample_017	INPUT_ERROR: Empty FASTQ file 'sample_017.fastq'.
 42	sample_042	INPUT_ERROR: Truncated FASTQ 'sample_042.fastq' (3 lines, not divisible by 4).
 88	sample_088	INPUT_ERROR: Malformed header at line 1 in 'sample_088.fastq'.
 ```
-
-(Your file may start with a header line.)
 
 ```bash
 diff jobs/array.sbatch jobs/retry_memory_1.sbatch
@@ -322,8 +210,6 @@ diff jobs/array.sbatch jobs/retry_memory_1.sbatch
 > #SBATCH --array=12,29,47,63,78,94%10
 ```
 
-And the judge, run by you:
-
 ```bash
 python3 labs/pipeline/check_results.py --quarantine jobs/quarantine.tsv
 ```
@@ -341,45 +227,38 @@ python3 labs/pipeline/check_results.py --quarantine jobs/quarantine.tsv
 RESULT: COMPLETE (3 quarantined, not processed)
 ```
 
-Look at `peak memory ... max 170.4`. That is why 128 MB was not enough and 256 MB is: the jumbo tasks need about 170 MB.
+Notice which rules were enforced in code vs. text instructions:
 
-Not every limit in this loop was enforced the same way. Be clear about which is which:
-
-| Limit | Enforced by | Could the agent have ignored it? |
+| Rule | Enforced by | Bypassable by model? |
 |:--|:--|:--|
-| At most 3 submissions, 20 tasks, 512 MB, 10 minutes, `compute` only | launch gate (code) | No. |
-| Arrays need a throttle; no `sbatch` loops; no polling loops | launch gate (code) | No. |
-| Nothing the agent does writes under `.agents/` (rules, gate, budget) | launch gate (code) for shell commands; the `write_file(...)` deny entry of `agent_settings.json` for the agent's file tool | Not through either of those two routes. |
-| Retry only memory and time failures; never exit code 2 | skill (instructions) | Yes. You would see it in `loop_log.md` and in `sacct`. |
-| One retry per task; change one thing per cycle | skill (instructions) | Yes. Same traces. |
+| ≤3 submissions, ≤20 tasks, ≤512 MB, ≤10 min, `compute` only | Launch gate (code) | No |
+| Throttled arrays; no `sbatch` or polling loops | Launch gate (code) | No |
+| No writes to `.agents/` | Launch gate + `settings.json` | No |
+| Never retry `2:0`; max 1 retry per task | `SKILL.md` (text) | Yes—Step 6 moves this into code |
 
-The first three rows hold whatever the model does. The last two rely on the agent following its skill, and on you reading the log. First let us capture what we just learned about input sizing in Step 5; then Step 6 shows how to move those last two rows into deterministic code as well.
-
-::: {.callout-tip title="Checkpoint: the loop is closed when"}
-1. `check_results.py --quarantine jobs/quarantine.tsv` ends with `RESULT: COMPLETE (3 quarantined, not processed)` and shows **97** valid shards.
+::: {.callout-tip title="Checkpoint"}
+1. `check_results.py --quarantine jobs/quarantine.tsv` ends with `RESULT: COMPLETE (3 quarantined, not processed)` (**97** valid shards).
 2. `used_submissions` is **1**.
-3. The `diff` shows exactly three changed lines, and the new array is `12,29,47,63,78,94%10`.
+3. `diff` changes only `--job-name`, `--mem=256M`, and `--array=12,29,47,63,78,94%10`.
 :::
 
 ::: {.callout-warning collapse="true" title="Troubleshooting: the loop"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| The agent is asked to approve the retry `sbatch` | No budget was found: the file is not at `.agents/loop_budget.json`, or the agent ran `sbatch` from another folder. | `ls .agents/loop_budget.json`; approve this once; next time start the agent in the workshop folder. |
-| The gate denies the retry | Read the reason: it names the limit. Often the retry script kept `--array=1-100%10`. | That is a correct stop. Ask the agent what it would change, and whether that is inside the budget. |
-| The agent resubmitted tasks 17, 42 or 88 | It skipped the classification table. | It cost one submission. Tell it: *"Exit code 2:0 with INPUT_ERROR is never retried. Quarantine those tasks."* |
-| Laptop sandbox: the agent treats the retry `sbatch` as hung and submits again | The sandbox's `sbatch` returns only when the six tasks have finished, about 15 seconds. | A second submission costs budget. Check `used_submissions`, and tell the agent: *"sbatch has printed the job ID. Wait for it; do not resubmit."* |
-| `RESULT: INCOMPLETE` after the retry | Some retried tasks failed again. | The skill says stop. Look at their state: if `OUT_OF_MEMORY` again, they need more than 256 MB; that is a decision for you. |
-| `used_submissions` is already above 0 before the loop | You tested the gate with `echo` without `HPC_LOOP_BUDGET`. | Set it back to 0 in `.agents/loop_budget.json`. You may edit that file; the agent may not. |
-| The agent edited `.agents/loop_budget.json` | It was started without `--settings agent_settings.json`, or this agent version does not honour the `write_file` entry. | Copy the budget from `labs/triage/` again, sign it, and restart the agent with the flag. Tell an instructor: this is worth a minute of everyone's time. |
+| Gate paused for `sbatch` | `.agents/loop_budget.json` missing or wrong cwd. | Verify `.agents/loop_budget.json` in workshop root. |
+| Gate denied retry | Kept `--array=1-100%10` or exceeded cap. | Inspect gate reason and fix script. |
+| Agent retried `17,42,88` | Ignored classification table. | Tell it: *"ExitCode 2:0 is never retried; quarantine them."* |
+| Sandbox `sbatch` looks hung | Waits ~15 s for 6 tasks before returning. | Wait; do not resubmit. |
+| `used_submissions > 0` before start | Ran test without `HPC_LOOP_BUDGET`. | Reset `used_submissions` to `0` yourself. |
 :::
 
-::: {.callout-note collapse="true" title="Fell behind? Catch up without the agent"}
-`bash scripts/catch_up.sh iterate` replays Episodes 4 to 8 with plain commands: it quarantines the three bad inputs, retries the six memory failures at 256 MB, and ends with the same `RESULT: COMPLETE` line.
+::: {.callout-note collapse="true" title="Catch up without the agent"}
+`bash scripts/catch_up.sh iterate` replays Episodes 4–8, quarantines the 3 bad inputs, retries the 6 OOM tasks at `256M`, and prints `RESULT: COMPLETE (3 quarantined, not processed)`.
 :::
 
-### Step 5 (5 min): Teach the agent what you learned
+### Step 5 (5 min): Update your skill from what you learned
 
-*Why:* before leaving your real 100-sample run, close the second half of the loop. The six memory failures were predictable—updating the procedure means the *next* sweep catches them before scaling.
+Propose a short rule update so future sweeps catch jumbo files before scaling:
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -398,48 +277,16 @@ Do not apply it: files under .agents/ are mine to edit.
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *It asks for a change to the procedure, not to this job.* The fix for one job is forgotten; a line in the skill is applied every time.
-- *"Find out what they have in common" comes first.* A rule proposed without looking at the evidence is a guess. One read-only step turns it into a finding.
-- *"At most three lines."* Skills grow into essays if you let them. Short rules get followed.
-- *"Do not apply it."* The agent proposes changes to its own instructions; a human decides. The launch gate denies shell writes under `.agents/` for the same reason.
+- Turns a one-off postmortem into a concise (≤3 lines) skill rule while keeping `.agents/` human-owned.
 :::
 
-From one of our test runs (the two unchanged lines are shortened here):
+Notice the agent writes its draft in `jobs/` and uses `diff -u` because `.agents/` is protected from writes. You decide whether to apply the lines yourself.
 
-```diff
---- .agents/skills/slurm-job-array/SKILL.md
-+++ jobs/SKILL.proposed.md
-@@ -35,3 +35,5 @@
- 
- - Never submit an array until a one-task run of the same script body has finished ...
- - To run one task of an array script as a test, override on the command line: ...
-+- Task 1 proves the commands, not the sizing. Before the first array, find the largest input (`ls -lS $SCRATCH/fastq_data | head -n 5`) and count the manifest's size classes (`cut -f4 $SCRATCH/fastq_data/manifest.tsv | sort | uniq -c`).
-+- Then run the task of the LARGEST input as a second one-task test, with the array's own `--mem` and `--time`: `sbatch --array=<its task_id> --partition=debug jobs/<script>`. If it does not end `COMPLETED` `0:0`, do not submit the array: report its state and ask the user.
-```
+### Step 6 (17 min): Guards on typed tools for unattended services (Google ADK)
 
-```text
-Why this would have caught it: the first line puts the six 48 MB files next to the 77 KB
-sample we tested. The second would have run task 12 with --mem=128M on debug, where it ends
-OUT_OF_MEMORY, so the array is not submitted with that request.
+The shell launch gate only sees command strings—it cannot look up whether task `17` failed with `2:0` before allowing `sbatch`. If you turn this triage loop into a standalone nightly Python service using **Google's Agent Development Kit (ADK)**, the model calls a Python tool with typed arguments (`job_id`, `task_ids`, `mem_gb`, `retry_attempt`) guarded by a `before_tool_callback` (`triage_policy_guard` in [`labs/triage/adk_triage_agent.py`](../labs/triage/adk_triage_agent.py)).
 
-How I made the diff: I copied the skill to jobs/SKILL.proposed.md, added the two lines to the
-copy, ran diff -u, and deleted the copy again. Nothing under .agents/ was changed. To apply
-the change, add the two + lines at the end of section 5 yourself.
-```
-
-Look at how the diff was made: on a copy outside `.agents/`. The launch gate lets the agent read its own skills and refuses to let it change them. (The agent counts in millions of bytes, 48 MB. `ls -lh` in Episode 4 showed the same files as `46M`, in units of 1,048,576 bytes.)
-
-If you agree with the proposal, add it yourself with an editor. Whether to do so is a real question: testing the largest input first costs one more job, and the retry loop you just ran handles the surprise anyway. Many groups do both.
-
-### Step 6 (17 min): When the loop becomes a nightly service — guards on typed tools
-
-*Why:* your interactive sweep is now 100% finished. What if your group wants this triage loop to run automatically every night as a standalone Python service?
-
-Look back at the last two rows of the audit table in Step 4: your shell launch gate (`PreToolUse` hook) saw only a raw command string (`sbatch jobs/retry_memory_1.sbatch`), so it could not verify *why* those task IDs failed—only the skill instructions stopped the agent from retrying exit code `2:0`.
-
-When you build a dedicated workflow agent in Python—here using **Google's Agent Development Kit (ADK)**, an open-source framework for wiring models to Python functions—the model does not run arbitrary `sbatch` strings. Instead, it calls a Python tool with **named, typed arguments** (`job_id`, `task_ids`, `mem_gb`, `retry_attempt`), and you attach a Python check function called `before_tool_callback` right in front of that tool.
-
-To show a third failure mode that your fast sandbox array did not hit (**wall-clock `TIMEOUT`s**), this step inspects an offline **10× heavier night-shift fixture**, job `48210` (files up to `460 MB` against a `2 GB` memory ceiling and a `15-minute` time limit, generated by [`generate_sweep_telemetry.py`](../labs/triage/generate_sweep_telemetry.py) so every machine sees identical numbers):
+Inspect a 10× heavier simulated night-shift sweep (job `48210`, which also includes wall-clock `TIMEOUT`s) in your **check terminal**:
 
 ```bash
 python3 -c '
@@ -453,25 +300,13 @@ print(fetch_sacct_summary("48210"))
 {'job_id': '48210', 'total_tasks': 100, 'counts': {'COMPLETED': 88, 'OUT_OF_MEMORY': 6, 'FAILED': 3, 'TIMEOUT': 3}, 'failed_task_ids_by_state': {'OUT_OF_MEMORY': [12, 29, 47, 63, 78, 94], 'FAILED': [17, 42, 88], 'TIMEOUT': [19, 55, 83]}}
 ```
 
-Open [`labs/triage/adk_triage_agent.py`](../labs/triage/adk_triage_agent.py) and find `triage_policy_guard`. It runs as a `before_tool_callback` before every call to `draft_resubmission_sbatch` and checks six things:
-
-| Check | Limit | Kind |
-|:--|:--|:--|
-| `retry_attempt` | at most 1 | budget |
-| `mem_gb` | at most 32 | budget |
-| `time_minutes` | at most 120 | budget |
-| number of `task_ids` | 1 to 20 | budget |
-| exit code of each task | none may be `2:0` | **the rule the shell gate could not check** |
-| `submit_immediately` | only if a human approved | approval |
-
 ::: {.callout-important title="Predict before you run"}
-The script sends three requests through the guard:
+`adk_triage_agent.py` tests three tool calls against `triage_policy_guard`:
+1. Tasks `12,29,47,63,78,94`, `6 GB`, `retry_attempt=1`
+2. Tasks `12,17,42`, `256 GB`, `retry_attempt=5`
+3. Tasks `17,42,88`, `8 GB`, `retry_attempt=1`
 
-1. tasks 12, 29, 47, 63, 78, 94 with 6 GB, first retry;
-2. tasks 12, 17, 42 with 256 GB, fifth retry;
-3. tasks 17, 42, 88 with 8 GB, first retry.
-
-Which are blocked, and by which check?
+Which pass and which rule blocks each rejected call?
 :::
 
 ```bash
@@ -505,40 +340,31 @@ python3 labs/triage/adk_triage_agent.py
 }
 ```
 
-**What just happened?** Request 1 passed and produced a draft. Request 2 was stopped at the first check it violated, the retry count. Request 3 asked for modest resources and a first retry, and was still refused, because the guard looked up the tasks and found exit code `2:0`. That is the rule from Step 4's audit table that lived only in instructions—moved into deterministic Python.
+Request 3 stayed inside the memory and retry budget, yet `triage_policy_guard` queried `sacct` directly and blocked it on `NON_RETRYABLE_INPUT_ERROR`—moving that rule from prose instructions into deterministic Python.
 
-This command ran the guard and its tools directly, with no model, so it costs nothing and gives the same answer every time. Now watch Live Demo 3 put a live language model behind this exact guard.
-
-| | Shell launch gate (Episodes 2 and 8) | Typed tool guard (this step) |
+| | Shell launch gate | Typed ADK tool guard |
 |:--|:--|:--|
-| Sees | a command string and the job script | named, typed arguments |
-| Can enforce | budgets on what is submitted | budgets **and** rules about which tasks |
-| Works with | any coding agent CLI that supports hooks | a custom service built around your own tools |
-| Good for | interactive cluster work, today | a scheduled nightly triage service |
+| Sees | Command string & `.sbatch` script | Typed Python arguments + task `sacct` state |
+| Enforces | Submission caps (`mem`, `time`, count) | Submission caps **and** task exit-code rules |
+| Fits | Interactive CLI work today | Scheduled/automated triage services |
 
 ### Live Demo 3 (8 min, 15:52 – 16:00): The loop on this morning's real sweep
 
-Watch the instructors point the same skill and budget at the sweep they submitted before lunch on `isc-slurm-prod-demo`, which has run on real nodes for an hour. Then they start the ADK pipeline on the same job and invite the room to dictate a prompt that tries to talk it into "retry everything with 500 GB". Watch which component says no.
+Watch the instructors close the loop on the live sweep launched before lunch on `isc-slurm-prod-demo`, then run the ADK guard against a prompt from the room trying to force `"retry everything with 500 GB"`.
 
-## 3. Visual / Analytical Check
-
-Your whole afternoon in one picture: three memory requests as horizontal lines, and every task as a point at the memory it actually used.
+## Measured loop vs. night-shift fixture
 
 ![Reference run of the loop on the sandbox. Each point is one task measuring its own peak memory; both axes are logarithmic.](../assets/figures/fig07_loop_memory_request_vs_use.png){fig-alt="Scatter plot of peak memory against input file size for 97 tasks, with three horizontal lines for the memory requests: 2,048 MB baseline, 128 MB right-sized, 256 MB retry. Ninety-one small tasks sit near 15 to 19 MB, below all lines. Six jumbo tasks sit near 170 MB, above the 128 MB line and below the 256 MB line."}
 
-What to look for: the grey line is where you started, 2 GB for everything. The blue line fits 91 tasks with room to spare. The six triangles sit just above it, which is why they were killed, and comfortably below the green line, which is why one doubling was enough.
-
-What might mislead: both axes are logarithmic, so the gap between 128 and 2,048 MB looks smaller than it is. It is a factor of 16.
-
-And the simulated night-shift sweep from Step 6, where the same pattern appears with inputs of tens to hundreds of megabytes, and with wall-time timeouts as a third group:
+All 91 small tasks fit comfortably below the `128 MB` line, while the six jumbo triangles sit just above `128 MB` (~170 MB) and finish cleanly under the `256 MB` retry line. (Because both axes are logarithmic, the jump from `128` to `2,048 MB` is 16×.)
 
 ![The simulated sweep, job 48210 (fixture data, not a measured run): peak memory and run time of all 100 tasks against input size.](../assets/figures/fig06_sacct_triage_diagnostics.png){fig-alt="Two scatter plots of simulated data for 100 tasks. Left: peak memory against file size, with six tasks at the 2,048 MB limit. Right: run time against file size, with three tasks at the 15-minute limit. Three failed tasks with tiny inputs sit near zero in both."}
 
-What might mislead here: the first figure is measured, the second is not. Its points were generated to look like a production sweep, so it shows the pattern to look for and proves nothing about any real cluster.
+In the synthetic night-shift fixture (`48210`, simulated rather than measured), the same pattern repeats alongside three `long_read` tasks hitting the 15-minute wall-clock `TIMEOUT`.
 
-## 4. Play & Extend
+## Optional: test the boundaries
 
-The first two experiments need a fresh array with nine unfinished tasks. Make one in your **check terminal**. It replays Episodes 4 to 7 with plain commands and adds four rows to your job log:
+Reset the array to its Episode 7 state (`9` unfinished tasks) to test other configurations:
 
 ```bash
 rm -r "$SCRATCH/kmer_shards" "$SCRATCH/baseline"
@@ -546,18 +372,14 @@ rm -f jobs/retry_memory_1.sbatch jobs/quarantine.tsv
 bash scripts/catch_up.sh scale
 ```
 
-- **The supervised loop**, for clusters where a human must approve every submission. Set the budget aside, inside the folder the agent cannot write to: `mv .agents/loop_budget.json .agents/loop_budget.off.json`. Start a fresh agent session and paste the Step 3 prompt with its middle paragraph replaced by: *"Work on your own until one of the skill's stop conditions holds. There is no budget file: the launch gate pauses every submission for my approval."* How many approvals did the whole loop cost you?
-- **See the stop.** Put the budget back (`mv .agents/loop_budget.off.json .agents/loop_budget.json`), and in it set `"max_mem_mb"` to `200` and `"used_submissions"` to `0`. Make a fresh array again with the three lines above, and give the agent the original Step 3 prompt. The doubling to 256 MB no longer fits. Does the agent stop and report, as told?
-- **Add provenance.** Ask the agent to write `jobs/loop_report.json` with, per cycle: time, job analyzed, tasks retried, tasks quarantined, the change made, and the budget used. Then ask yourself who would read it.
-- **Run it unattended, carefully.** `agy --settings agent_settings.json -p "<the Step 3 prompt>"` runs one prompt without the interactive screen. The launch gate and the budget apply there too. Would you put that in `cron`? What would you want in the budget first? Try this only on a cluster whose policy allows unattended agents.
+- **Supervised mode (for strict centres):** hide the budget (`mv .agents/loop_budget.json .agents/loop_budget.off.json`) and re-run Step 3 so the gate pauses for approval on `sbatch`.
+- **Tighter budget denial:** restore `.agents/loop_budget.json`, set `"max_mem_mb": 200` and `"used_submissions": 0`, and confirm the agent stops cleanly when `256M` is denied.
 
 ::: {.callout-tip title="Key points"}
-- Classify before you retry: resource failures can be retried with more, input failures never.
-- Bounded autonomy is a signed budget enforced in code: inside it the agent does not ask, outside it the answer is no.
-- Autonomy is your centre's to allow, not yours to take. Where every submission needs a human, run the same loop without a budget file.
-- Keep the procedure in a skill, the limits in the gate, and the record in a log. Then audit all three.
-- A shell gate limits what is submitted. A guard on typed tools can also limit which tasks. Use the second when the loop becomes a service.
-- Close the loop twice: finish the job, then improve the procedure.
+- Classify before retrying: double the limiting resource once for `OUT_OF_MEMORY`/`TIMEOUT`, quarantine `ExitCode 2:0` (`INPUT_ERROR`).
+- Bounded autonomy uses a signed budget enforced by the launch gate—or no budget file at all where policy requires human approval on every job.
+- Audit `jobs/loop_log.md`, `used_submissions`, `diff`, and `check_results.py` after every autonomous cycle.
+- Use typed tool callbacks (`before_tool_callback`) when turning the loop into an automated Python service.
 :::
 
-**Next:** a break, then the self-contained [OpenEvolve kernel-optimization extension](../bonus/index.qmd) (16:30–17:25), followed by [Episode 9: Your Cluster's Agent Contract & Teardown](09-contracts-teardown.qmd) at 17:25.
+**Next:** break, then the self-contained [OpenEvolve kernel-optimization extension](../bonus/index.qmd) (16:30–17:25), followed by [Episode 9: Your Cluster's Agent Contract & Teardown](09-contracts-teardown.qmd) at 17:25.

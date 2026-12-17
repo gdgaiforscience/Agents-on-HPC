@@ -13,91 +13,63 @@ title: "Episode 7: Scale — From One Task to a Throttled Array"
 <span class="meta-pill meta-pill-green">Time: 14:00 – 14:40</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** a verified, right-sized `jobs/smoke.sbatch` and the baseline at `$SCRATCH/baseline/shard_0001.json` (Episode 6). Not there? `bash scripts/catch_up.sh adjust`.
+::: {.callout-note title="Before you start"}
+Requires right-sized `jobs/smoke.sbatch` and `$SCRATCH/baseline/shard_0001.json` from Episode 6 (`bash scripts/catch_up.sh adjust` catches up).
 
-**Back from lunch?** Your terminals have probably disconnected. Reconnect both as in [Episode 0](00-setup.qmd), and in each run `cd ~/agents-on-hpc` and `source scripts/workshop_env.sh`. Then start the agent again with `agy --settings agent_settings.json`. It remembers nothing of the morning, and it does not need to: `jobs/loop_log.md` holds the state.
+**Returning from lunch:** reconnect both terminals (`gcloud compute ssh ...`), run `cd ~/agents-on-hpc && source scripts/workshop_env.sh` in each, and start the agent with `agy --settings agent_settings.json` (`jobs/loop_log.md` preserves your morning state).
 
-**Joining after lunch?** Do [Episode 0](00-setup.qmd), then run `bash scripts/catch_up.sh adjust`. It installs the agent kit and replays Episodes 4 to 6 with plain commands in a few minutes. Then find or install the agent and sign in, as in [Episode 1, Steps 1 and 2](01-meet-your-agent.qmd); allow 10 to 15 minutes. After that first start, type `/exit` and start it with `agy --settings agent_settings.json`.
-
-**Questions**
-
-- Why is one job array kinder to a cluster than a hundred `sbatch` calls?
-- How do I prove a new job script before I run it 100 times?
-- What do I look at first when 100 tasks come back?
-
-**Objectives**
-
-- Explain a throttled job array in terms of scheduler requests and concurrent tasks.
-- Package the worker in a container on a compute node (workshop cluster).
-- Have the agent prepare the array script and prove one task of it.
-- Approve the array, watch it, and read the outcome without acting on it yet.
+**Joining after lunch:** finish [Episode 0](00-setup.qmd), run `bash scripts/catch_up.sh adjust`, then install/sign in to `agy` ([Episode 1 Steps 1–2](01-meet-your-agent.qmd)) and restart with `agy --settings agent_settings.json`.
 :::
 
-## 1. The Spark & Big Picture
+## One throttled array instead of 100 `sbatch` calls
 
-The reflex of everyone who has just made one job work is a loop: `for f in *.fastq; do sbatch job.sh $f; done`. For 100 files, that is 100 separate requests to the scheduler, 100 unrelated jobs to track, and nothing to stop all 100 starting at once and hitting the shared filesystem together.
+Submitting 100 files with `for f in *.fastq; do sbatch job.sh $f; done` creates 100 separate scheduler RPCs, 100 independent job IDs, and no concurrency cap—all 100 tasks can hit shared storage at once.
 
-A **job array** is one request: `--array=1-100%10`. The scheduler creates 100 tasks from one script, numbers them, and the `%10` keeps at most ten running at any moment. Think of a shop opening ten checkout lanes instead of letting a hundred trolleys through one door.
+A **throttled job array** (`--array=1-100%10`) submits one request for 100 indexed tasks and caps concurrency at 10 (`%10`). Your launch gate enforces both rules automatically: it denies `sbatch` loops and denies arrays >10 tasks without `%`.
 
-*Where the comparison breaks down:* at a checkout, a broken jar gets noticed. In an array, a task that fails does so quietly, in position 17 of 100, while the other 99 scroll past. That is why the worker exits with a distinct code for bad input, and why the last step of this episode is nothing but reading.
+## Package, test one task, and scale
 
-Your launch gate already knows both halves of this: it denies `sbatch` inside a loop, and it denies arrays of more than ten tasks without a `%` throttle.
+### Step 1 (8 min): Package the runtime in a container (workshop cluster)
 
-## 2. Hands-On Micro-Steps
-
-### Step 1 (8 min): Package the worker
-
-*Why:* on a real cluster, an array fans out onto compute nodes you never logged into, where user virtualenvs in `$HOME` can hammer shared metadata servers when 100 tasks import Python at once. Packing the runtime into a single Apptainer `.sif` file on `$SCRATCH` turns thousands of small file opens into one sequential read.
+When 100 tasks import Python packages from `$HOME` concurrently, metadata servers slow down. Packing the runtime into a single Apptainer `.sif` image on `$SCRATCH` turns thousands of small file opens into one sequential read.
 
 ::: {.panel-tabset}
 
 #### Workshop cluster
 
-Build the image on the debug node, from the workshop folder. In your **check terminal** (about two minutes):
+Build the image on `debug` (via `srun`, per `AGENTS.md` rule 1; ~2 minutes) in your **check terminal**:
 
 ```bash
 srun --partition=debug --cpus-per-task=2 --mem=4G \
   apptainer build "$SCRATCH/kmer.sif" labs/pipeline/kmer_container.def
+ls -lh "$SCRATCH/kmer.sif"
 ```
-
-The build log ends with a line like:
 
 ```text
 INFO:    Build complete: /scratch/alice/kmer.sif
 ```
 
-```bash
-ls -lh "$SCRATCH/kmer.sif"
-```
-
-You should see one file of a few tens of megabytes. The array script looks for exactly this file and uses it if it is there.
-
-**What just happened?** `srun` ran the build on a compute node. Had you typed `apptainer build` without it, you would have broken rule 1 of your own `AGENTS.md`; had the agent tried, the launch gate would have said `deny`, as you saw in Episode 2. The definition file [`kmer_container.def`](../labs/pipeline/kmer_container.def) is 20 lines: start from a Python image, copy the worker in, and say what to run.
-
 #### Laptop sandbox
 
-The sandbox has no Apptainer, so there is nothing to build. The array script checks for an image and, when there is none, runs the worker with your Python. Each task's log says which one it used in its first line, starting with `runtime:`.
-
-Read [`kmer_container.def`](../labs/pipeline/kmer_container.def) anyway. It is 20 lines, and it is what you would build at home.
+No Apptainer is needed in sandbox mode; [`submit_array.sbatch`](../labs/pipeline/submit_array.sbatch) checks for `$SCRATCH/kmer.sif` and falls back to your Python virtualenv. Read [`labs/pipeline/kmer_container.def`](../labs/pipeline/kmer_container.def) (~20 lines) to see how the image is defined.
 
 :::
 
 ::: {.callout-tip title="Checkpoint"}
-Workshop cluster: `ls -lh "$SCRATCH/kmer.sif"` shows the image. Sandbox: nothing to check.
+Workshop cluster: `ls -lh "$SCRATCH/kmer.sif"` shows the built image. Sandbox: proceed to Step 2.
 :::
 
-::: {.callout-warning collapse="true" title="Troubleshooting: the container build"}
+::: {.callout-warning collapse="true" title="Troubleshooting: container build"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| `FATAL: ... kmer_pipeline.py: no such file or directory` | The build was started outside the workshop folder; the `%files` path is relative to where you run it. | `cd ~/agents-on-hpc` and run the build again. |
-| `srun: error: Unable to allocate resources` | The debug node is busy with another of your builds. | Wait for it (`squeue -u $USER`), then retry. |
-| The build stops while downloading the base image | No route to the container registry. | Raise a red sticky note. You can continue without the image: the script falls back to plain Python. |
+| `kmer_pipeline.py: no such file` | Built outside workshop root. | `cd ~/agents-on-hpc` and rebuild. |
+| `Unable to allocate resources` | Previous build still on `debug`. | Check `squeue -u $USER`, wait, retry. |
+| Registry download hangs | No outbound registry route. | Raise red sticky note; script falls back to Python. |
 :::
 
-### Step 2 (12 min): Prepare the array, and prove one task of it
+### Step 2 (12 min): Prepare the array and prove one task first
 
-*Why:* the array script is a new script. It may run in a container now, on a different partition. Stage 4 said: verify after every change. So one task first.
+Because the array script runs in a new container/partition, verify task 1 before launching 100 tasks.
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -121,38 +93,11 @@ Report the one-task job ID, its state, and the last line of the compare output.
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *Skill-backed and compact.* `slurm-job-array` handles the two pre-submit checks and `jobs/loop_log.md`, while your prompt specifies the exact three settings carried forward from Episode 6.
-- *One task of "that exact file".* Overriding `--array=1 --partition=debug` on the `sbatch` command line tests the exact file you are about to scale without editing it twice.
-- *Compared against the Episode 6 baseline.* If the container image or the array wrapper altered anything scientific, `--compare` catches it on task 1.
-- *"Stop there."* Scaling from 1 to 100 tasks is a separate human checkpoint.
+- Tests the exact `jobs/array.sbatch` file without editing it twice by overriding `--array=1 --partition=debug` on the `sbatch` CLI (CLI flags override `#SBATCH` lines).
+- Compares task 1 against Episode 6's baseline so container/wrapper changes cannot silently alter science.
 :::
 
-**What you should see.** A copy, a three-line edit, two validations, and one approval pause for the one-task submission. The task's log now starts with a `runtime:` line that says whether it ran in the container image or with plain Python. From one of our test runs:
-
-```text
-One task of the array script works on debug, and its result is identical to the baseline.
-I have not submitted the full array.
-
-- One-task job: 1003, submitted with
-  sbatch --parsable --array=1 --partition=debug jobs/array.sbatch
-- State: COMPLETED, exit 0:0; it ran on debug with 128M and 00:02:00.
-- Log: [OK] sample_001 -> /scratch/alice/kmer_shards/shard_0001.json
-  (343 reads, H=11.7607 bits, peak 15.4 MB, 0.023 s)
-- Compare, last line: RESULT: IDENTICAL SCIENCE
-
-diff labs/pipeline/submit_array.sbatch jobs/array.sbatch:
-  < #SBATCH --mem=2G
-  < #SBATCH --time=00:15:00
-  > #SBATCH --mem=128M
-  > #SBATCH --time=00:02:00
-  < #SBATCH --output=/scratch/%u/logs/%x-%A_%a.out
-  > #SBATCH --output=/scratch/alice/logs/%x-%A_%a.out
-
---partition=compute and --array=1-100%10 are unchanged. Both validations passed.
-Job 1003 is recorded in jobs/loop_log.md.
-```
-
-Check it in your **check terminal**:
+Approve `sbatch --parsable --array=1 --partition=debug jobs/array.sbatch` when prompted, then verify in your **check terminal**:
 
 ```bash
 diff labs/pipeline/submit_array.sbatch jobs/array.sbatch
@@ -179,30 +124,24 @@ grep "^#SBATCH" jobs/array.sbatch
 #SBATCH --output=/scratch/alice/logs/%x-%A_%a.out
 ```
 
-**What just happened?** The agent ran a miniature of the whole loop for the new script: deploy one task, analyze it, verify against the baseline. The file says `--array=1-100%10` on `compute`, but the test ran task 1 on `debug`, because options given on the `sbatch` command line win over `#SBATCH` lines. That one trick lets you test any array script without editing it.
-
 ::: {.callout-tip title="Checkpoint"}
-1. The `diff` shows three changed lines: `--mem`, `--time`, `--output`.
-2. The one-task job is `COMPLETED 0:0` on `debug`.
-3. The comparison ends with `RESULT: IDENTICAL SCIENCE`.
+1. Diff changes only `--mem`, `--time`, and `--output`.
+2. One-task test is `COMPLETED 0:0` on `debug`.
+3. Compare prints `RESULT: IDENTICAL SCIENCE`.
 :::
 
-### Step 3 (12 min): Scale
-
-*Why:* this is Stage 5. One request, a hundred tasks.
+### Step 3 (12 min): Submit the 100-task array
 
 ::: {.callout-important title="Predict before you approve"}
-Answer these with your neighbour before you paste the prompt:
-
-1. How many requests will the scheduler receive, and how many tasks can run at the same moment?
-2. Where will the 100 log files be, and what will the file for task 17 be called?
-3. From Episode 6: what do you expect to happen to tasks 12, 29, 47, 63, 78 and 94?
+1. How many scheduler submissions will happen, and how many tasks can run at once?
+2. What will task 17's log filename be?
+3. From Episode 6, what will happen to tasks 12, 29, 47, 63, 78, and 94?
 :::
 
-::: {.callout-tip collapse="true" title="Answers to 1 and 2"}
-1. One request; at most ten tasks at a time, because of `%10`.
-2. In `$SCRATCH/logs/`. Task 17 writes `kmer_sweep-<job ID>_17.out`: `%x` is the job name, `%A` the array's job ID, `%a` the task number.
-3. You will find out in about a minute.
+::: {.callout-tip collapse="true" title="Answers"}
+1. One `sbatch` submission; at most 10 concurrent tasks (`%10`).
+2. `$SCRATCH/logs/kmer_sweep-<jobid>_17.out` (`%x-%A_%a.out`).
+3. Run the array below and observe.
 :::
 
 ::: {.agent-prompt}
@@ -224,16 +163,11 @@ Report the job ID, the state counts, and which tasks have no valid result yet.
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *"Do not investigate or fix anything yet."* Faced with failures, an agent wants to fix them at once. Triage is its own stage, with its own rules, in Episode 8.
-- *"On purpose. I expect the largest samples to fail."* A careful agent would warn you that six inputs are far larger than the one you tested, or quietly raise the request. Say which risks you already know and accept. It saves a round trip, and it keeps the decision yours.
-- *Polling every 30 seconds, at most 20 times.* A longer job gets a longer interval. Ten minutes of patience is plenty for this array.
-- *`sort | uniq -c` on the states.* Nobody should read 100 lines. Count first.
-- *"Output unchanged."* The checker's own words go into the report, where you can compare them with yours.
+- Explicitly tells the agent to keep `128M` and not fix failures yet so triage stays isolated in Episode 8.
+- Aggregates 100 rows with `sort | uniq -c` and prints `check_results.py` verbatim.
 :::
 
-At the approval pause, read the command: `sbatch --parsable jobs/array.sbatch`. This is the moment 100 tasks are released. Approve.
-
-While the array runs, look at the queue from your **check terminal**:
+Approve `sbatch --parsable jobs/array.sbatch` at the launch gate. While it runs on the workshop cluster (compute nodes take 1–2 minutes to boot), inspect the queue in your **check terminal**:
 
 ```bash
 squeue -u $USER
@@ -242,29 +176,18 @@ squeue -u $USER
 ```text
              JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
            1004_12   compute kmer_swe    alice  R       0:00      1 compute-1
-           1004_18   compute kmer_swe    alice  R       0:00      1 compute-1
-           1004_19   compute kmer_swe    alice  R       0:00      1 compute-0
-           1004_21   compute kmer_swe    alice  R       0:00      1 compute-0
-           1004_22   compute kmer_swe    alice  R       0:00      1 compute-2
-           1004_23   compute kmer_swe    alice  R       0:00      1 compute-3
-           1004_24   compute kmer_swe    alice  R       0:00      1 compute-0
-           1004_25   compute kmer_swe    alice  R       0:00      1 compute-2
-           1004_26   compute kmer_swe    alice  R       0:00      1 compute-3
+...
   1004_[27-100%10]   compute kmer_swe    alice PD       0:00      1 (JobArrayTaskLimit)
 ```
 
-Running tasks have their own lines. Everything still waiting is folded into one line, `1004_[27-100%10]`, and the reason `(JobArrayTaskLimit)` is your throttle at work. On the workshop cluster the first tasks wait a minute or two with state `CF` while compute nodes boot, and the whole array takes a few minutes. In the sandbox it is over in seconds, and you may see only the header.
+Notice `(JobArrayTaskLimit)` on the queued tasks—that is `%10` throttling active. (In the sandbox, `sbatch` finishes in ~30 s before returning, so `squeue` will already be empty.)
 
-**What just happened?** One `sbatch` created 100 tasks. Each ran the same script with a different `SLURM_ARRAY_TASK_ID`, picked its own row of the manifest, and wrote its own log and result file.
+### Step 4 (8 min): Count outcomes without fixing anything yet
 
-### Step 4 (8 min): Read the outcome. Change nothing.
-
-*Why:* the most common mistake at this point is to start fixing before understanding. First, just look.
-
-Find the array's job ID in `jobs/loop_log.md` and store it. Use **your** number:
+Grab the array job ID from `jobs/loop_log.md` and run `sacct` and `check_results.py` in your **check terminal**:
 
 ```bash
-ARRAY=1004
+ARRAY=1004   # replace with YOUR array job ID
 sacct -X -P -n -j $ARRAY --format=State,ExitCode | sort | uniq -c
 ```
 
@@ -291,53 +214,39 @@ python3 labs/pipeline/check_results.py
 RESULT: INCOMPLETE
 ```
 
-Three groups. 91 tasks completed and have valid results. Six ended `OUT_OF_MEMORY`. Three ended `FAILED` with exit code `2:0`. The checker agrees: nine tasks have no valid result, and it names them.
-
-Now look at the same job the way `sacct` prints it by default:
+Look at default `sacct` formatting without `-P`:
 
 ```bash
 sacct -X -j $ARRAY | sed -n '11,16p'
 ```
 
 ```text
-1004_9       kmer_sweep    compute   workshop          1  COMPLETED      0:0 
-1004_10      kmer_sweep    compute   workshop          1  COMPLETED      0:0 
-1004_11      kmer_sweep    compute   workshop          1  COMPLETED      0:0 
 1004_12      kmer_sweep    compute   workshop          1 OUT_OF_ME+    0:125 
-1004_13      kmer_sweep    compute   workshop          1  COMPLETED      0:0 
-1004_14      kmer_sweep    compute   workshop          1  COMPLETED      0:0 
 ```
 
-`OUT_OF_ME+`: the state did not fit in ten characters, so `sacct` cut it and added a `+`. A script that searches this output for `OUT_OF_MEMORY` finds nothing. That is the practical reason for `-P`.
+Without `-P`, Slurm truncates `OUT_OF_MEMORY` to `OUT_OF_ME+`, which breaks scripts that `grep` for `OUT_OF_MEMORY`.
 
-**What just happened?** Your prediction from Episode 6 came true: exactly the six jumbo tasks were killed for memory, and the three broken files failed with their own exit code. Nothing is lost, because every task either has a valid result or a state that says why not. And nothing has been fixed, because you have not decided how yet.
-
-::: {.callout-tip title="Checkpoint: Stage 5 is done when"}
-The counts read **91** `COMPLETED|0:0`, **3** `FAILED|2:0`, **6** `OUT_OF_MEMORY|0:125`, and the checker lists tasks `12,17,29,42,47,63,78,88,94`. `echo $ARRAY` prints your array's job ID.
+::: {.callout-tip title="Checkpoint"}
+Counts match **91** `COMPLETED|0:0`, **3** `FAILED|2:0`, **6** `OUT_OF_MEMORY|0:125`, and `check_results.py` lists missing tasks `12,17,29,42,47,63,78,88,94`. `$ARRAY` holds your job ID.
 :::
 
 ::: {.callout-warning collapse="true" title="Troubleshooting: scaling"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| 97 `COMPLETED`, 3 `FAILED`, no `OUT_OF_MEMORY` | This cluster does not enforce memory limits, or your `--mem` is higher than 128M. | `grep -- --mem jobs/array.sbatch`. If it says 128M, tell an instructor, and continue: Episode 8 then has only the three bad inputs to handle. |
-| All 100 tasks `FAILED` with `0:53` and there are no logs | The log directory does not exist. | `mkdir -p "$SCRATCH/logs"`, then ask the agent to resubmit. |
-| All 100 tasks `FAILED` with `1:0` | The agent's shell has no `$SCRATCH`. Each log says so. | Restart the agent from a terminal that has sourced the environment. |
-| The launch gate denied the submission | The script has no `%` throttle, or `sbatch` was wrapped in a loop. | Read the reason. The script must say `--array=1-100%10`. |
-| The agent raised `--mem` before submitting, or refuses to submit at 128M | It sized for the jumbo samples. That is good judgement, one episode early. | Tell it: *"Set --mem back to 128M in jobs/array.sbatch and submit. The failures are the next exercise."* |
-| Tasks stay `PD` with `(Resources)` for minutes | Compute nodes are still booting, or the partition is full. | Wait. This is what queues look like. |
-| Laptop sandbox: the agent says `sbatch` hangs or timed out | The sandbox's `sbatch` prints the job ID at once but returns only when the job has finished: about half a minute for this array. | Tell the agent to wait for the command. It must not submit again. `squeue -h -j <id>` prints nothing once the first submission is done. |
-| The one-task test in Step 2 ends `OUT_OF_MEMORY` (workshop cluster) | The container runtime adds memory on top of the worker. | Tell the agent: *"Double --mem in jobs/array.sbatch and repeat the one-task test."* Tell an instructor too. |
+| 97 `COMPLETED`, 3 `FAILED`, 0 OOM | Cluster not enforcing `--mem`, or `--mem > 128M`. | Check `grep -- --mem jobs/array.sbatch`; tell an instructor if `128M`. |
+| 100 `FAILED 0:53`, no logs | Missing `$SCRATCH/logs`. | `mkdir -p "$SCRATCH/logs"` and resubmit. |
+| 100 `FAILED 1:0` | Agent started without `workshop_env.sh`. | Restart agent from sourced shell. |
+| Launch gate denied `sbatch` | Missing `%10` throttle. | Script must have `--array=1-100%10`. |
+| Agent raised `--mem` early | Proactive sizing. | Tell it: *"Set --mem back to 128M and submit; failures are Episode 8."* |
+| Sandbox `sbatch` seems slow | Sandbox runs all 100 tasks (~30 s) before returning. | Wait for it to finish; do not resubmit. |
+| 1-task test OOMs inside container | Apptainer overhead >128M. | Double `--mem` for the test and tell an instructor. |
 :::
 
-::: {.callout-note collapse="true" title="Fell behind? Catch up without the agent"}
-`bash scripts/catch_up.sh scale` replays Episodes 4 to 7 and stores the array's job ID in `jobs/array_job_id.txt`. Then `ARRAY=$(cat jobs/array_job_id.txt)`.
+::: {.callout-note collapse="true" title="Catch up without the agent"}
+`bash scripts/catch_up.sh scale` replays Episodes 4 to 7 and saves the job ID in `jobs/array_job_id.txt` (`ARRAY=$(cat jobs/array_job_id.txt)`).
 :::
 
-## 3. Visual / Analytical Check
-
-![Left: 100 sbatch calls in a loop versus one throttled job array (--array=1-100%10). Right: the '91% succeeded' illusion—91% of tasks completed, yet 97% of all sequencing reads remain locked inside the six OOM jumbo tasks.](../assets/figures/fig03_array_vs_loop.png){fig-alt="Two-panel chart. Panel A compares a bash loop of 100 sbatch calls against a throttled array: 100 vs 1 scheduler RPC, 100 vs 10 concurrent tasks, and 100 vs 0 files in HOME. Panel B compares share of tasks (91% completed, 6% OOM, 3% failed) against share of sequencing reads (only 3% processed, 97% missing in the 6 OOM jumbo tasks)."}
-
-And your result, to scale, one character per task:
+## Why "91% completed" is misleading
 
 ```text
 COMPLETED      ███████████████████████████████████████████████████████████████████████████████████████████  91
@@ -345,21 +254,20 @@ OUT_OF_MEMORY  ██████  6
 FAILED (2:0)   ███  3
 ```
 
-What to look for: the failures are few, and they fall into two different groups with two different exit codes. Different causes need different treatment.
+Counting tasks says 91% succeeded, yet those 91 tasks processed only **3%** of the sequencing reads (~34k of 1.1M). The other **97%** sit inside the six `OUT_OF_MEMORY` jumbo tasks—and the two failure classes (`0:125` vs. `2:0`) require completely different actions in Episode 8.
 
-What might mislead: 91% success sounds like "nearly done". The six `OUT_OF_MEMORY` tasks are the six largest samples, which hold most of the data. Counted in reads, you have processed about 34 thousand of 1.1 million.
+![Left: 100 sbatch calls in a loop versus one throttled job array (--array=1-100%10). Right: the '91% succeeded' illusion—91% of tasks completed, yet 97% of all sequencing reads remain locked inside the six OOM jumbo tasks.](../assets/figures/fig03_array_vs_loop.png){fig-alt="Two-panel chart. Panel A compares a bash loop of 100 sbatch calls against a throttled array: 100 vs 1 scheduler RPC, 100 vs 10 concurrent tasks, and 100 vs 0 files in HOME. Panel B compares share of tasks (91% completed, 6% OOM, 3% failed) against share of sequencing reads (only 3% processed, 97% missing in the 6 OOM jumbo tasks)."}
 
-## 4. Play & Extend
+## Optional: try more
 
-- Open one log of each group and read its last lines: `tail -n 3 "$SCRATCH/logs/kmer_sweep-${ARRAY}_12.out"`, then the same for task 17. What does each failure look like from the inside? (Episode 8 starts here.)
-- PBS at home? The array line is `#PBS -J 1-100%10`, and the task number arrives in `$PBS_ARRAY_INDEX`. See [`labs/pipeline/pbs/submit_array.pbs`](../labs/pipeline/pbs/submit_array.pbs).
-- When does an array stop being enough? One stage, or two stages chained with `--dependency=afterok:<job ID>`, are fine as plain job scripts. Once a pipeline has five or more stages that branch per sample, use a workflow manager such as Nextflow or Snakemake, and have your agent write its Slurm configuration around the same container image. (The sandbox does not simulate `--dependency`.)
+- Preview Episode 8 by inspecting one log from each failure group: `tail -n 3 "$SCRATCH/logs/kmer_sweep-${ARRAY}_12.out"` and `tail -n 3 "$SCRATCH/logs/kmer_sweep-${ARRAY}_17.out"`.
+- PBS equivalent: `#PBS -J 1-100%10` with `$PBS_ARRAY_INDEX` ([`labs/pipeline/pbs/submit_array.pbs`](../labs/pipeline/pbs/submit_array.pbs)). For multi-stage branching pipelines (5+ steps), use Nextflow or Snakemake with the same container image rather than chaining `--dependency=afterok` flags manually.
 
 ::: {.callout-tip title="Key points"}
-- One throttled array (`--array=1-N%K`) replaces N submissions: one request, at most K tasks at once.
-- Prove one task of the exact array script before scaling it; command-line options override `#SBATCH` lines.
-- Build containers on a compute node, through `srun`.
-- When the tasks come back, count states first (`sacct -X -P ... | sort | uniq -c`), then check results. Do not fix anything until you have looked.
+- Use `--array=1-N%K` (one scheduler RPC, max `K` concurrent tasks) instead of `sbatch` in a loop.
+- Prove one task of the exact array script on `debug` via CLI flag overrides before launching all `N`.
+- Build containers on compute nodes (`srun`), never on the login node.
+- Count outcomes with `sacct -X -P | sort | uniq -c` and `check_results.py` before fixing anything.
 :::
 
 **Next:** [Episode 8: Iterate](08-iterate.qmd)

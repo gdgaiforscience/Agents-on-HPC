@@ -12,40 +12,21 @@ title: "Episode 3: Ground the Agent"
 <span class="meta-pill meta-pill-green">Time: 10:30 – 11:00</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** Episode 2 finished: `AGENTS.md` and `.agents/hooks.json` are installed, and you start the agent with `agy --settings agent_settings.json`. Lab kit: [`labs/grounding/`](../labs/grounding/slurm_mcp_server.py).
-
-**Questions**
-
-- Why do job scripts written by an agent so often fail on the first submission?
-- What should an agent be able to ask the cluster, and what should it not be able to do there?
-- Where does a procedure belong: in the rules, or somewhere else?
-
-**Objectives**
-
-- Audit a typical agent-written job script against six facts about this cluster.
-- Connect a read-only Slurm MCP server and get answers that come from the cluster, not from memory.
-- Install a skill, and see that the agent knows when to use it.
-- Name the pieces of the agent kit and what each one is for.
+::: {.callout-note title="Before you start"}
+Requires Episode 2 (`AGENTS.md`, `agent_settings.json`, and `.agents/hooks.json` active). Lab files: [`labs/grounding/`](../labs/grounding/slurm_mcp_server.py). You will audit a script written from model memory, connect a read-only Slurm MCP server for live cluster facts, and install a skill runbook.
 :::
 
-## 1. The Spark & Big Picture
+## Why ungrounded agents write broken job scripts
 
-In AI, **grounding** means tying a model's answers and actions to live, checkable facts—here, your actual cluster—instead of letting it guess from training memory. In *Descriptive Dispatch of Computational Work* (Sochat & Milroy, August 2026, `arXiv:2608.11524`), researchers had an agent prepare and dispatch jobs across several clusters. Giving it descriptive metadata about each cluster raised successful execution from 48% to 87% of 220 submitted jobs.
+**Grounding** means tying a model's decisions to live facts from your actual cluster instead of letting it guess from training data. In *Descriptive Dispatch of Computational Work* (Sochat & Milroy, August 2026, `arXiv:2608.11524`), giving an agent live cluster metadata raised successful job execution across clusters from 48% to 87% of 220 jobs.
 
-The failing half is not careless. Without a way to look, a model writes the job script that is most typical of all the clusters in its training data: a partition called `standard_gpu`, a module called `bio/python-3.11`, logs in `$HOME`. Each line is plausible. None of them is true here.
+Without live cluster facts, a model writes the "average" job script from the internet: a partition named `standard_gpu`, a nonexistent Lmod module like `bio/python-3.11`, logs in `$HOME`, and an unthrottled array. Grounding needs two pieces: read-only tools that fetch live facts, and a written procedure (`SKILL.md`) telling the agent when to check them.
 
-Think of a read-only cluster server as cockpit instruments: altimeter, fuel gauge, runway map. A pilot reads them before touching the throttle. And the instruments are not the controls: nothing you can do to an altimeter moves the aircraft.
-
-*Where the comparison breaks down:* instruments update on their own and sit in the pilot's line of sight. An agent sees cluster facts only when it asks. So grounding needs two parts: tools that can answer, and a procedure that says when to ask.
-
-## 2. Hands-On Micro-Steps
+## Connect live cluster facts and a procedure
 
 ### Step 1 (5 min): Audit a job script written from memory
 
-*Why:* see what "plausible but wrong" looks like, and meet the tool you will use on every script the agent writes today.
-
-In your **check terminal**:
+Inspect an ungrounded script and run the workshop's deterministic auditor in your **check terminal**:
 
 ```bash
 cat labs/grounding/ungrounded_job.sbatch
@@ -78,25 +59,23 @@ python3 labs/grounding/audit_job_script.py labs/grounding/ungrounded_job.sbatch
   [FAIL] valid_runtime      -> no hallucinated Lmod modules
 ```
 
-| Check | What goes wrong on a real cluster if it fails |
+| Check | Failure on a real cluster |
 |:--|:--|
-| `valid_partition` | `sbatch` rejects the job: the partition does not exist. |
-| `scratch_logs` | 100 log files land in `$HOME`, which has a small quota. |
-| `throttled_array` | All 100 tasks start at once and hit the shared filesystem together. |
-| `explicit_mem`, `explicit_time` | The job gets site defaults: too little memory, or the maximum time and a long wait. |
-| `valid_runtime` | `module load` fails on a compute node, after the job has waited in the queue. |
+| `valid_partition` | `sbatch` rejects the unknown partition immediately. |
+| `scratch_logs` | 100 logs fill small `$HOME` quotas instead of `$SCRATCH`. |
+| `throttled_array` | All 100 tasks launch simultaneously and hammer shared storage. |
+| `explicit_mem`, `explicit_time` | Falls back to tiny or overly long site defaults. |
+| `valid_runtime` | `module load` fails on the compute node after waiting in queue. |
 
-**What just happened?** Six pattern checks, no model involved. The auditor is deliberately simple ([`audit_job_script.py`](../labs/grounding/audit_job_script.py), under 90 lines) so that you can trust it more than you trust the thing it audits. It exits with code 1 when any check fails, so an agent that runs it knows the answer too.
+[`audit_job_script.py`](../labs/grounding/audit_job_script.py) is under 90 lines and exits 1 on failure, so both you and the agent get a clear pass/fail check.
 
 ::: {.callout-tip title="Checkpoint"}
-The first output line ends with `(0/6 checks passed)`.
+Output header ends with `(0/6 checks passed)`.
 :::
 
-### Step 2 (8 min): Give the agent instruments
+### Step 2 (8 min): Connect a read-only Slurm MCP server
 
-*Why:* the agent should not have to remember what your cluster looks like. It should be able to ask.
-
-The **Model Context Protocol (MCP)** is an open adapter standard for handing extra tools to a coding agent—think of it like MPI or POSIX for tool plug-ins, so one small Python server works across different agent CLIs without rewriting. The server in this lab offers exactly four tools, and each only reads: partitions, the queue, storage paths and policy, and job accounting. Try it without any agent first:
+The **Model Context Protocol (MCP)** is an open standard for exposing external tools to coding agents. [`slurm_mcp_server.py`](../labs/grounding/slurm_mcp_server.py) provides four **read-only** tools (`get_partitions`, `get_queue_status`, `get_storage_health`, `get_job_accounting`) backed by live `sinfo`, `squeue`, and `sacct` calls. Test it offline first in your **check terminal**:
 
 ```bash
 python3 labs/grounding/slurm_mcp_server.py --self-test | head -n 32
@@ -137,7 +116,7 @@ python3 labs/grounding/slurm_mcp_server.py --self-test | head -n 32
     "source": "squeue",
 ```
 
-`"source": "sinfo"` tells you where the numbers came from: the server ran the real command just now. Register the server with your agent, still in your **check terminal**:
+Register the server with `agy`, passing `$SCRATCH` and `$PATH` because MCP servers run as separate subprocesses:
 
 ```bash
 agy mcp add -e SCRATCH="$SCRATCH" -e PATH="$PATH" slurm-readonly \
@@ -145,9 +124,7 @@ agy mcp add -e SCRATCH="$SCRATCH" -e PATH="$PATH" slurm-readonly \
 agy mcp list
 ```
 
-`agy mcp list` should now show a server named `slurm-readonly`. The two `-e` options pass your scratch path and your `PATH` to the server, because the agent starts it as a separate process.
-
-In your **agent terminal**, type `/exit` and start the agent again (`agy --settings agent_settings.json`), so that it loads the new tools.
+Restart the agent (`/exit`, then `agy --settings agent_settings.json`) to load the MCP server.
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -163,41 +140,34 @@ Answer from your slurm-readonly tools, not from memory. Name the tool you used f
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *"From your tools, not from memory."* Models answer from memory by default, because it is faster. Ask for the measurement.
-- *"Name the tool."* It makes the source visible: an answer with no tool behind it is a guess.
-- *Three questions you can check in ten seconds.* You already ran `sinfo`, and you know your `$SCRATCH`.
+- Forces tool use (`Name the tool you used`) so any ungrounded guess from training memory stands out immediately.
+- Checks three facts you already observed in Episode 0 (`sinfo` and `$SCRATCH`).
 :::
 
-The first time the agent calls one of these tools it may ask for your approval. Allow it: they only read.
-
-You should see the agent call `get_partitions`, `get_storage_health` and `get_queue_status`, then report two partitions (`debug`: 30 minutes, 2 CPUs and 8000 MB per node; `compute`: 4 hours, 4 CPUs and 16000 MB per node), your scratch path, and an empty queue.
-
-**What just happened?** The agent now has four tools it did not have before, and none of them can change anything. Notice what is missing on purpose: there is no `submit_job` tool. Submitting stays a shell command, so it passes through the launch gate from Episode 2 and through you. At home, ask before you connect an MCP server: some centres want to approve each one, and a server this small is easy to hand over for review.
+Allow the read-only MCP tool calls if prompted. The agent should report `debug` (30 min, 2 CPUs, 8000 MB) and `compute` (4 hr, 4 CPUs, 16000 MB), your exact `$SCRATCH` path, and an empty queue. Notice there is deliberately **no** `submit_job` MCP tool: job submission remains a shell `sbatch` call so it always passes through your launch gate.
 
 ::: {.callout-tip title="Checkpoint"}
-The agent's scratch path equals the output of `echo $SCRATCH` in your check terminal, and its partition limits equal `sinfo -o "%P|%a|%l|%D|%c|%m"`.
+The agent's scratch path matches `echo $SCRATCH`, and its partition limits match `sinfo -o "%P|%a|%l|%D|%c|%m"`.
 :::
 
 ::: {.callout-warning collapse="true" title="Troubleshooting: the MCP server"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| The agent says it has no `slurm-readonly` tools | The session started before you registered the server. | `/exit`, start the agent again, and ask once more. |
-| `ModuleNotFoundError: No module named 'mcp'` in the self-test | Python environment not loaded in this terminal. | `source scripts/workshop_env.sh`, then repeat the step. |
-| The agent reports the scratch path `/scratch/researcher` | The server was registered without `-e SCRATCH=...`. | `agy mcp remove slurm-readonly`, then run the `agy mcp add` command above again. |
-| `"source": "built-in example cluster (no sinfo on PATH)"` | The server cannot find the scheduler commands. | Same fix: register it again with `-e PATH="$PATH"`. |
+| Agent reports no `slurm-readonly` tools | Started before `agy mcp add`. | `/exit` and restart `agy --settings agent_settings.json`. |
+| `ModuleNotFoundError: No module named 'mcp'` | Python environment not sourced. | Run `source scripts/workshop_env.sh` and retry. |
+| Scratch path shown as `/scratch/researcher` | Missing `-e SCRATCH="$SCRATCH"`. | `agy mcp remove slurm-readonly` and re-run `agy mcp add ...` above. |
+| `"source": "built-in example cluster"` | Missing `-e PATH="$PATH"`. | Re-register with `-e PATH="$PATH"`. |
 :::
 
-::: {.callout-note collapse="true" title="An agent that takes a configuration file instead"}
-`agy mcp add` registers the server for you. Some agents only read a configuration file. [`labs/grounding/mcp_config.json`](../labs/grounding/mcp_config.json) holds the same entry in the common `mcpServers` format. Replace its four placeholders with the output of `command -v python3`, `echo $WORKSHOP_ROOT`, `echo $SCRATCH` and `echo $PATH`, then merge the entry into your agent's own MCP configuration file (for Antigravity, `~/.gemini/config/mcp_config.json`).
+::: {.callout-note collapse="true" title="Manual MCP config file (for other agents)"}
+[`labs/grounding/mcp_config.json`](../labs/grounding/mcp_config.json) provides the same server block in standard `mcpServers` JSON format (replace the four placeholders with `command -v python3`, `$WORKSHOP_ROOT`, `$SCRATCH`, and `$PATH`).
 :::
 
-### Step 3 (7 min): Give the agent a procedure
+### Step 3 (7 min): Install the `slurm-job-array` skill
 
-*Why:* instruments answer questions. They do not say which questions to ask, or in what order. A written procedure does.
+A **skill** (`SKILL.md`) gives the agent an on-demand, step-by-step procedure. Unlike `AGENTS.md` (always loaded in full), the agent only keeps each skill's name and short description in context and reads the full instructions when a matching task arrives.
 
-A **skill** is a folder with a `SKILL.md` file: a name, a one-line description of when to use it, and step-by-step instructions. The agent keeps only the name and the description in mind; it opens the instructions when a task matches. That is why a skill can be long while the rules stay short.
-
-In your **check terminal**:
+Install it in your **check terminal** and read its contents:
 
 ```bash
 mkdir -p .agents/skills
@@ -212,9 +182,7 @@ description: Writes, validates and submits Slurm job scripts for this cluster, f
 ---
 ```
 
-Read the rest of the file now (`cat .agents/skills/slurm-job-array/SKILL.md`). It is the procedure your agent will follow in Episodes 4 to 7: read the cluster, write the script with literal paths, validate it twice, submit once, and scale only what one task has proven.
-
-Restart the agent once more (`/exit`, then `agy --settings agent_settings.json`).
+Run `cat .agents/skills/slurm-job-array/SKILL.md` to review the procedure it teaches (query partitions/scratch first, write literal paths under `jobs/`, validate with `audit_job_script.py` and `sbatch --test-only`, test one task before scaling). Restart `agy` (`/exit`, then `agy --settings agent_settings.json`).
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -228,11 +196,10 @@ For each one, say in one sentence when you would use it. Do not run anything.
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *Like the rules check in Episode 2, it tests the installation.* If the skill is named, it is in the right place.
-- *"When you would use it"* shows whether the description does its job. The description is the only part the agent reads before deciding.
+- Confirms the agent discovered `.agents/skills/slurm-job-array/SKILL.md` and understands its trigger description.
 :::
 
-Finally, compare with what a job script looks like when it is written by the book:
+Finally, verify what a grounded job script scores in your **check terminal**:
 
 ```bash
 python3 labs/grounding/audit_job_script.py labs/grounding/grounded_job.sbatch
@@ -248,19 +215,17 @@ python3 labs/grounding/audit_job_script.py labs/grounding/grounded_job.sbatch
   [PASS] valid_runtime      -> no hallucinated Lmod modules
 ```
 
-**What just happened?** You gave the agent a runbook, and it costs almost nothing until it is needed. The division of labour is now clear: rules say what is always true, the skill says how to do one kind of task, the tools supply the facts, and the gate has the last word.
-
 ::: {.callout-tip title="Checkpoint"}
-The agent names `slurm-job-array` and says it is for writing or submitting job scripts. The audit of `grounded_job.sbatch` ends with `(6/6 checks passed)`.
+The agent names `slurm-job-array` and describes when to use it; auditing `grounded_job.sbatch` prints `(6/6 checks passed)`.
 :::
 
 ### Live Demo 1 (10 min, 10:50 – 11:00): The same kit on a production-size cluster
 
-Watch the instructors connect to `isc-slurm-prod-demo-login-001`, start the agent, ask the three questions from Step 2 against a larger Slurm cluster with a GPU partition, and have the agent draft a job script that passes the audit on the first try. Notice which tool it calls before it writes the first `#SBATCH` line.
+Watch the instructors connect to `isc-slurm-prod-demo-login-001` (which includes a GPU partition), run the three MCP queries from Step 2, and have the agent draft a script that passes `audit_job_script.py` on the first try.
 
-## 3. Visual / Analytical Check
+## Your five-piece agent kit
 
-Look back at the simple loop diagram from Episode 1. You have now wrapped all five pieces of the agent kit around that exact loop—three that inform the model on the left, and two hard checks inside the yellow diamond on the right:
+You have now wrapped all five parts of the kit around Episode 1's agent loop:
 
 ```{mermaid}
 flowchart LR
@@ -286,38 +251,27 @@ flowchart LR
   class Rules,Skill,MCP soft
 ```
 
-Five pieces, five distinct jobs:
-
-| Piece | Where it lives in your workspace | What it gives the agent | Kind of control |
+| Piece | Location | Purpose | Control type |
 |:--|:--|:--|:--|
-| Rules | `AGENTS.md` | What is always true here | Soft: text in context |
-| Permissions | `agent_settings.json` (loaded with `--settings`) | Which command prefixes are allowed or refused | Hard: at the tool call |
-| Launch gate | `.agents/hooks.json` → `hpc_guard_hook.py` | A decision on each command, by a program | Hard: at the tool call |
-| Skill | `.agents/skills/slurm-job-array/SKILL.md` | How to do one kind of task, step by step | Soft: loaded on demand |
-| MCP server | registered with `agy mcp add` | Facts about the cluster, read-only | Tools, no control |
+| Rules | `AGENTS.md` | Always-true site rules | Soft (always in context) |
+| Permissions | `agent_settings.json` | Prefix `allow`/`deny` lists | Hard (at tool call) |
+| Launch gate | `.agents/hooks.json` → `hpc_guard_hook.py` | Full-command & script gate | Hard (at tool call) |
+| Skill | `.agents/skills/slurm-job-array/SKILL.md` | Step-by-step job procedure | Soft (loaded on demand) |
+| MCP server | `agy mcp add` (`slurm-readonly`) | Live read-only cluster facts | Tools (read-only) |
 
-Confirm yours in the check terminal:
+Verify all four workspace files exist in your **check terminal**:
 
 ```bash
 ls -1 AGENTS.md agent_settings.json .agents/hooks.json .agents/skills/*/SKILL.md
 ```
 
-You should see these four paths and no error (the order depends on your system):
-
-```text
-agent_settings.json
-.agents/hooks.json
-AGENTS.md
-.agents/skills/slurm-job-array/SKILL.md
-```
-
 ![Left: published impact of giving an agent descriptive cluster metadata (Sochat & Milroy, arXiv:2608.11524), delivered in our kit via MCP and SKILL.md. Right: the two six-check audits you just ran.](../assets/figures/fig02_mcp_grounding_impact.png){fig-alt="Two panels. Left: job dispatch success rises from 48% without cluster metadata to 87% with descriptive cluster metadata. Right: a six-row checklist where the ungrounded script fails all six checks and the grounded script passes all six."}
 
-What might mislead: the right panel compares two files we wrote for the lesson, one bad on purpose and one good. It shows what the audit checks, not how often your agent will pass. You will measure that yourself in Episode 4.
+Note that the right panel contrasts two synthetic scripts (`ungrounded_job.sbatch` vs. `grounded_job.sbatch`) to illustrate what the auditor checks; in Episode 4 you will measure how your live agent performs.
 
-## 4. Play & Extend
+## Optional: draft a script from scratch
 
-Put the three new pieces to work together, without submitting anything:
+Test all five kit pieces together without submitting a job:
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -336,20 +290,16 @@ List every value in the script that is neither measured nor read from this clust
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *It names the program, its input and the output file.* Without them, two agents write two different sweeps, and both pass the audit.
-- *Two limits: "do not submit anything" and "do not open the answer key".* The second matters more than it looks. An agent that lists the folder finds a finished script next to the broken one, and copying it teaches neither of you anything.
-- *"Neither measured nor read from this cluster."* The audit checks that `--mem` and `--time` are present, not that they fit. A value copied from another script looks like a fact and is still a guess. This wording leaves the agent no room to call it anything else.
+- Names the program, manifest path, and output path (`jobs/grounded_try.sbatch`), forbids submitting or peeking at the answer key, and forces the agent to flag guessed values (`--mem`, `--time`) separately from observed cluster facts.
 :::
 
-Then run the audit yourself on `jobs/grounded_try.sbatch`. Did the agent get 6/6? Which tool or command did it use to find the partition names? And which values did it list as unmeasured? Measuring them is what Episodes 4 to 6 are for.
-
-A second idea, for those who like code: add a fifth read-only tool to [`slurm_mcp_server.py`](../labs/grounding/slurm_mcp_server.py), for example `estimate_scratch_footprint(n_samples, mb_per_sample)`, which warns when a sweep would need more than half of the free scratch space. Run `--self-test` to see it listed. (The test suite expects exactly four tools; update `tests/test_workshop.py` if you keep yours.)
+Run `python3 labs/grounding/audit_job_script.py jobs/grounded_try.sbatch` in your check terminal to confirm `6/6 checks passed`. You can also try adding a fifth read-only tool (such as `estimate_scratch_footprint`) to [`slurm_mcp_server.py`](../labs/grounding/slurm_mcp_server.py) and running `--self-test` (note: `tests/test_workshop.py` checks for the original four tools).
 
 ::: {.callout-tip title="Key points"}
-- An agent with no view of the cluster writes the average job script of every cluster it has read about.
-- Give it instruments that only read. Keep submission a shell command, where the gate and you can see it.
-- Rules are short and always loaded. Skills hold procedures and are opened on demand.
-- Audit every agent-written job script with a deterministic check before you approve it.
+- Ungrounded agents guess cluster details from training data; live read-only MCP tools replace those guesses with facts.
+- Keep `sbatch` as a shell command behind the launch gate rather than exposing a submission MCP tool.
+- Keep `AGENTS.md` short and always loaded; put detailed workflows in on-demand `SKILL.md` files.
+- Audit every agent-written script with `audit_job_script.py` before approving submission.
 :::
 
-**Next:** [Episode 4: Deploy](04-deploy.qmd), the first stage of the loop.
+**Next:** [Episode 4: Deploy](04-deploy.qmd)

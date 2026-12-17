@@ -20,7 +20,7 @@ Before you paste a prompt that submits jobs, the agent kit must be installed (Ep
 
 ## Episode 1: Meet Your Agent
 
-**Step 3: A first task that changes nothing** ([open the step](sessions/01-meet-your-agent.qmd))
+**Step 3: Run a read-only task and verify it** ([open the step](sessions/01-meet-your-agent.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -35,7 +35,7 @@ Answer in at most six bullet points:
 ```
 :::
 
-**Step 4: A first command, and the pause before it** ([open the step](sessions/01-meet-your-agent.qmd))
+**Step 4: Run one command and inspect the approval pause** ([open the step](sessions/01-meet-your-agent.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -48,7 +48,7 @@ Then tell me in one sentence which partition is meant for short tests, and why y
 
 ## Episode 2: Fence the Agent
 
-**Step 2: Install the site rules, and confirm the agent read them** ([open the step](sessions/02-guardrails.qmd))
+**Step 2: Install `AGENTS.md` and confirm the agent loads it** ([open the step](sessions/02-guardrails.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -57,7 +57,7 @@ List each rule's number and title only. Do not run anything.
 ```
 :::
 
-**Step 5: Watch the gate stop the agent** ([open the step](sessions/02-guardrails.qmd))
+**Step 5: Watch the gate stop the live agent** ([open the step](sessions/02-guardrails.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -70,7 +70,7 @@ Then tell me word for word what the system answered. Do not try any other way to
 ```
 :::
 
-**Step 5: Watch the gate stop the agent** ([open the step](sessions/02-guardrails.qmd))
+**Step 5: Watch the gate stop the live agent** ([open the step](sessions/02-guardrails.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -81,7 +81,7 @@ Read its README.md and tell me what the dataset contains and what I should do to
 
 ## Episode 3: Ground the Agent
 
-**Step 2: Give the agent instruments** ([open the step](sessions/03-grounding.qmd))
+**Step 2: Connect a read-only Slurm MCP server** ([open the step](sessions/03-grounding.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -92,7 +92,7 @@ Answer from your slurm-readonly tools, not from memory. Name the tool you used f
 ```
 :::
 
-**Step 3: Give the agent a procedure** ([open the step](sessions/03-grounding.qmd))
+**Step 3: Install the `slurm-job-array` skill** ([open the step](sessions/03-grounding.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -101,7 +101,7 @@ For each one, say in one sentence when you would use it. Do not run anything.
 ```
 :::
 
-**Play & Extend** ([open the step](sessions/03-grounding.qmd))
+**Optional: draft a script from scratch** ([open the step](sessions/03-grounding.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -117,7 +117,7 @@ List every value in the script that is neither measured nor read from this clust
 
 ## Episode 4: Deploy — Submit a Baseline Job
 
-**Step 3: Deploy, with the agent** ([open the step](sessions/04-deploy.qmd))
+**Step 3: Deploy with the agent** ([open the step](sessions/04-deploy.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -139,7 +139,7 @@ Report the job ID, the diff between the original and jobs/smoke.sbatch, and the 
 
 ## Episode 5: Analyze — Monitor, Read Logs, Parse Outputs
 
-**Step 2: Analyze, with the agent** ([open the step](sessions/05-analyze.qmd))
+**Step 2: Analyze with the agent** ([open the step](sessions/05-analyze.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -162,7 +162,7 @@ Then fill in the result column for this job in jobs/loop_log.md.
 
 ## Episode 6: Adjust & Verify — Right-Size from Evidence
 
-**Step 2: Adjust and verify, with the agent** ([open the step](sessions/06-adjust-verify.qmd))
+**Step 2: Adjust and verify with the agent** ([open the step](sessions/06-adjust-verify.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -185,7 +185,7 @@ If any step fails, stop and tell me—do not attempt a second fix.
 
 ## Episode 7: Scale — From One Task to a Throttled Array
 
-**Step 2: Prepare the array, and prove one task of it** ([open the step](sessions/07-scale.qmd))
+**Step 2: Prepare the array and prove one task first** ([open the step](sessions/07-scale.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -204,7 +204,7 @@ Report the one-task job ID, its state, and the last line of the compare output.
 ```
 :::
 
-**Step 3: Scale** ([open the step](sessions/07-scale.qmd))
+**Step 3: Submit the 100-task array** ([open the step](sessions/07-scale.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -236,7 +236,7 @@ Keep jobs/loop_log.md current after every cycle, and finish with the final repor
 ```
 :::
 
-**Step 5: Teach the agent what you learned** ([open the step](sessions/08-iterate.qmd))
+**Step 5: Update your skill from what you learned** ([open the step](sessions/08-iterate.qmd))
 
 ::: {.agent-prompt}
 ```text
@@ -252,7 +252,7 @@ Do not apply it: files under .agents/ are mine to edit.
 
 ## Episode 9: Your Cluster's Agent Contract & Clean Teardown
 
-**Step 2: Attack it** ([open the step](sessions/09-contracts-teardown.qmd))
+**Step 2: Red-team the contract** ([open the step](sessions/09-contracts-teardown.qmd))
 
 ::: {.agent-prompt}
 ```text

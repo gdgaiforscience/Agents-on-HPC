@@ -10,7 +10,7 @@ The spine is one loop, taught in order: **Deploy → Analyze → Adjust → Veri
 
 Code optimization with OpenEvolve is a **self-contained afternoon extension** (16:30–17:25), kept independent of the core loop. Nothing in Episodes 0 to 9 depends on its files; learners who are behind can finish Episode 8 during this slot.
 
-Every hands-on step in the lessons has the same parts: why, a command or a prompt to copy (with the reasoning behind the prompt), what to expect, what just happened, a checkpoint, and a collapsed troubleshooting box. Hold the room to the checkpoints: green sticky note up before you move on.
+Every hands-on step follows a tight loop: rationale, command or prompt to copy (with why the prompt is shaped that way), expected output, a deterministic checkpoint, and collapsed troubleshooting. Hold the room to the checkpoints: green sticky note up before you move on.
 
 ## 2. Minute-by-minute pacing
 
@@ -79,7 +79,7 @@ Each stage first runs the ones before it and keeps existing kit files. **After-l
 | "A `for` loop over `sbatch` is the same as an array." | Figure 3 in Episode 7: 100 requests against 1, and nothing that limits how many run at once. |
 | "The agent said it is done." | Episode 8, Step 4: the job log, the budget counter, the diff and the checker, all read by the learner. |
 | "Retry everything that failed, with more memory." | Episode 8, Step 1: exit code `2:0` with `INPUT_ERROR`. An empty file fails the same way with any amount of memory. |
-| "Approving every command is supervision." | Episode 8, the Spark: after the twentieth prompt nobody reads. A signed budget is one decision, made with a clear head. |
+| "Approving every command is supervision." | Episode 8 introduction: after the twentieth prompt nobody reads. A signed budget is one decision, made with a clear head. |
 | "A higher evaluator score means a better kernel." | Bonus B2, Step 1: two cheats score about twice the baseline. Bonus B1, Step 5: the honest fast kernel needs twice the memory. |
 | "There will be an agent on my cluster", or "I can just install one." | [An agent on a shared cluster](agent-on-your-cluster.qmd), section 1: some centres provide agents as modules and forbid private copies, some publish rules for agents that users bring, some have decided nothing. Look, read, ask. |
 | "I can let it run like this on my home cluster tomorrow." | Episode 8, the callout before Step 1: NSF NCAR, the University of Arizona and Utah CHPC prohibit auto-accept modes or unattended agents. The supervised loop, without a budget file, is the form to take home by default. |

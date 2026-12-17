@@ -13,46 +13,25 @@ title: "Episode 5: Analyze — Monitor, Read Logs, Parse Outputs"
 <span class="meta-pill meta-pill-green">Time: 11:55 – 12:20</span>
 :::
 
-::: {.callout-note title="At a glance"}
-**You need:** a submitted smoke job and its ID in `$JOB` (Episode 4). A new terminal forgets the variable: set it again from the last row of `jobs/loop_log.md`. No job at all? `bash scripts/catch_up.sh deploy`, then `JOB=<the ID it prints>`.
-
-**Questions**
-
-- How do I find out that a job has finished, and how it finished?
-- Which independent accounts of a job exist, and what does each one prove?
-- How much of what I requested did the job use?
-
-**Objectives**
-
-- Read a job's state and exit code from `squeue` and `sacct`.
-- Have the agent wait for a job politely and report requested against used.
-- Check the agent's claims against the log, the output file and a deterministic checker.
-- Explain why the scheduler's memory figure can mislead for short jobs.
+::: {.callout-note title="Before you start"}
+Requires the submitted smoke job ID in `$JOB` from Episode 4 (in a new terminal, check the last row of `jobs/loop_log.md` or run `bash scripts/catch_up.sh deploy`). Here you inspect the scheduler record, job log, and output shard, and see why `sacct` memory polling misses short tasks.
 :::
 
-## 1. The Spark & Big Picture
+## Check three sources, not just exit code 0
 
-The most expensive sentence in batch computing is "it exited with code 0". A job can exit cleanly having processed nothing, the wrong file, or half of the right one.
+A job can exit with `0:0` after processing zero reads, the wrong input, or truncated output. Always verify three independent sources together:
 
-A finished job leaves three independent accounts of itself. Treat them as three witnesses:
-
-| Witness | Where | What it can tell you |
+| Source | Command / path | What it establishes |
 |:--|:--|:--|
-| The scheduler | `squeue`, `sacct` | Whether it ran, how it ended, how long, what it was granted |
-| The program's log | `$SCRATCH/logs/...` | What the program said while running |
-| The program's output | `$SCRATCH/kmer_shards/...` | What it actually produced |
+| Scheduler | `squeue`, `sacct` | Whether it ran, final state/exit code, runtime, granted limits |
+| Program log | `$SCRATCH/logs/...` | Runtime messages and errors |
+| Output + checker | `$SCRATCH/kmer_shards/...` + `check_results.py` | Actual output file and independent input-vs-output read count |
 
-When all three agree, believe them. When one is missing or disagrees, you have found your bug.
-
-*Where the comparison breaks down:* real witnesses are independent. Two of these three are written by the same program. If the program is wrong in a consistent way, log and output will agree with each other and both be wrong. That is what tests are for, and why the checker in Step 3 counts something the worker did not.
-
-## 2. Hands-On Micro-Steps
+## Inspect the baseline job
 
 ### Step 1 (5 min): Ask the scheduler yourself
 
-*Why:* in ten minutes the agent will tell you what happened to this job. Look first, so that you can tell whether it is right.
-
-In your **check terminal**:
+Check the queue and accounting database in your **check terminal** before asking the agent:
 
 ```bash
 squeue -j $JOB
@@ -62,16 +41,7 @@ squeue -j $JOB
              JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
 ```
 
-A header and nothing else means the job is no longer queued or running. That is not the same as "it worked": it may have finished, failed or been cancelled. On a real cluster you may still catch it in the queue; the `ST` column then shows one of:
-
-| `ST` | State | Meaning |
-|:--|:--|:--|
-| `PD` | pending | Waiting. The last column gives the reason, for example `(Resources)`. |
-| `CF` | configuring | The node is booting. Normal for the first job on a cloud partition. |
-| `R` | running | |
-| `CG` | completing | Finished, cleaning up. |
-
-For anything that has left the queue, the accounting database has the final word:
+An empty table means the job is no longer queued or running—it does not mean it succeeded. (On a cloud cluster, you may see `PD` pending, `CF` node booting, `R` running, or `CG` completing.) Query `sacct` for the final outcome:
 
 ```bash
 sacct -X -j $JOB --format=JobID,JobName,State,ExitCode,Elapsed,ReqMem,Timelimit
@@ -83,17 +53,15 @@ JobID           JobName      State ExitCode    Elapsed     ReqMem  Timelimit
 1001_1       kmer_smoke  COMPLETED      0:0   00:00:00         2G   00:15:00 
 ```
 
-Read it left to right: task 1 of job 1001, state `COMPLETED`, exit code `0:0`, ran for less than a second, had been granted 2 GB and 15 minutes. `ExitCode` is two numbers: the program's own exit code, then the signal that killed it, if any. `-X` asks for one line per task; without it you also get a line per job step.
-
-**What just happened?** You consulted the first witness. It says the job ended normally. It says nothing about whether the output is right.
+`ExitCode` is `<program_exit>:<signal>` (`0:0` means clean exit, no signal). `-X` collapses sub-steps into one line per array task.
 
 ::: {.callout-tip title="Checkpoint"}
-`State` is `COMPLETED` and `ExitCode` is `0:0`. If you see `PENDING` or `RUNNING`, wait 10 seconds and run `sacct` again.
+`State` is `COMPLETED` and `ExitCode` is `0:0` (if `PENDING` or `RUNNING`, wait 10 s and re-run `sacct`).
 :::
 
-### Step 2 (10 min): Analyze, with the agent
+### Step 2 (10 min): Analyze with the agent
 
-*Why:* this is Stage 2. Reading three sources and doing arithmetic on them is exactly the tedious, checkable work an agent is good at.
+Now have the agent read all three sources, compare requested vs. measured resources, and update `jobs/loop_log.md`.
 
 ::: {.agent-prompt}
 **Copy this prompt to your agent**
@@ -119,39 +87,28 @@ Then fill in the result column for this job in jobs/loop_log.md.
 ::: {.prompt-why}
 **Why this prompt is shaped this way**
 
-- *"Look up its job ID in the latest row of jobs/loop_log.md."* Zero placeholders for you to edit by hand, and it works even if the agent restarted and forgot the chat history.
-- *"Read-only, except for ..."* Analysis must not change what it analyzes. The one permitted write is named.
-- *Bounded waiting: "10 seconds ... at most 6 checks".* Reinforces rule 5 so the agent never polls in a tight loop.
-- *`-P` on `sacct`.* Pipe-separated output that cannot be truncated or misaligned.
-- *Three witnesses, in order,* with "used" taken from `shard_0001.json`. Step 4 below shows visually why `sacct` can miss short jobs.
-- *"What that evidence does not show."* Asking for the limits of a claim is the cheapest way to get an honest one.
+- Looks up the job ID from `jobs/loop_log.md` so it works across session restarts, caps `squeue` polling (`10 s`, max `6` checks), and uses `-P` so `sacct` never truncates columns.
+- Uses self-reported `peak_rss_mb`/`elapsed_s` from `shard_0001.json` (Step 4 explains why) and asks what the evidence *does not* show.
 :::
 
-**What you should see.** Four or five read-only commands, none of which pauses for approval: `squeue`, `sacct`, `tail` and the result checker are on your allow list, and the launch gate lets scheduler queries through. This is the report from one of our test runs:
+All four read-only commands run smoothly without pausing (`squeue`, `sacct`, `tail`, `check_results.py`). Expected report summary:
 
 ```text
-Job 1001 has finished: squeue prints nothing for it, and sacct reports
-1001_1 | kmer_smoke | COMPLETED | 0:0.
+Job 1001_1 | kmer_smoke | COMPLETED | 0:0
 
 |        | requested        | used                  | requested/used |
 |--------|------------------|-----------------------|----------------|
-| Memory | 2G (2048 MB)     | 15.3 MB (peak_rss_mb) | ≈134×          |
-| Time   | 00:15:00 (900 s) | 0.023 s (elapsed_s)   | ≈39,000×       |
+| Memory | 2G (2048 MB)     | 15.3 MB (peak_rss_mb) | ~134x          |
+| Time   | 00:15:00 (900 s) | 0.023 s (elapsed_s)   | ~39,000x       |
 
-Complete and consistent: yes, as far as the checks go. check_results.py --tasks 1
-reports 1 valid shard, 0 missing or invalid, RESULT: COMPLETE, and shard_0001.json
-matches the log line (sample_001, 343 reads, H = 11.7607 bits). This shows a complete
-result for the right sample, not recomputed counts, and COMPLETED 0:0 only shows a
-clean exit.
-
-I filled in the result column for job 1001 in jobs/loop_log.md.
+Complete and consistent: check_results.py --tasks 1 reports RESULT: COMPLETE (343 reads,
+H = 11.7607 bits), matching the log and shard_0001.json. This verifies record counts and clean
+exit, not independent recomputation of every k-mer. Updated jobs/loop_log.md.
 ```
 
-**What just happened?** The agent did Stage 2 end to end: monitored, read the log, parsed the output, compared it with the request, and wrote the outcome down. Look at the last sentence of its third paragraph. A good analysis says what it did not establish.
+### Step 3 (5 min): Verify the log, shard, and checker yourself
 
-### Step 3 (5 min): Question the other two witnesses yourself
-
-*Why:* three numbers in that report are facts about your data, and you can check each in seconds.
+Run the same three checks in your **check terminal**:
 
 ```bash
 tail -n 5 "$SCRATCH/logs/kmer_smoke-${JOB}_1.out"
@@ -180,8 +137,6 @@ cat "$SCRATCH/kmer_shards/shard_0001.json"
 }
 ```
 
-(Your file spreads `top_5_kmers` over more lines.)
-
 ```bash
 python3 labs/pipeline/check_results.py --tasks 1
 ```
@@ -199,17 +154,15 @@ python3 labs/pipeline/check_results.py --tasks 1
 RESULT: COMPLETE
 ```
 
-**What just happened?** The log names the output file; the output file carries the same numbers as the log; and the checker confirms the shard is complete, belongs to `sample_001`, and reports as many reads as the input file has records. That last count is done by the checker itself, by counting lines, so it does not depend on the worker being right.
+`check_results.py` independently counts reads in the FASTQ file so it catches truncated outputs even if the worker exited 0.
 
-::: {.callout-tip title="Checkpoint: these must match exactly"}
-The dataset is generated from a fixed seed, so everyone gets: **343** reads, **30771** k-mers in total, **4077** distinct, entropy **11.7607** bits, and `RESULT: COMPLETE`. Your `peak_rss_mb` (about 15) and `elapsed_s` will differ a little.
+::: {.callout-tip title="Checkpoint"}
+Fixed seed gives exact science numbers: **343** reads, **30771** total k-mers, **4077** unique, entropy **11.7607** bits, and `RESULT: COMPLETE`.
 :::
 
-### Step 4 (5 min): Requested against used, and a trap in `sacct`
+### Step 4 (5 min): Why `sacct` memory can mislead on short jobs
 
-*Why:* Stage 3 will change the request. The change has to come from numbers you trust.
-
-Slurm records each job's peak memory as `MaxRSS`. Ask for it:
+Query `MaxRSS` without `-X` in your **check terminal**:
 
 ```bash
 sacct -j $JOB -P --format=JobID,State,ExitCode,Elapsed,MaxRSS,ReqMem
@@ -221,60 +174,49 @@ JobID|State|ExitCode|Elapsed|MaxRSS|ReqMem
 1001_1.batch|COMPLETED|0:0|00:00:00|19872K|2G
 ```
 
-Two things to notice:
+Two traps here:
+1. `MaxRSS` only appears on the `.batch` step line, which `-X` hides.
+2. Slurm polls memory periodically (often every ~30 s), so a sub-second task can show blank or under-reported `MaxRSS`. That is why `kmer_pipeline.py` records the OS kernel high-water mark (`peak_rss_mb`) and wall time (`elapsed_s`) in each JSON shard.
 
-1. `MaxRSS` is empty on the task's own line and appears only on the `.batch` line, the step that ran your script. With `-X` you would not see it at all.
-2. Slurm measures memory by **sampling** the job at intervals, often every 30 seconds. A job that lives for a fraction of a second may be sampled once or never. On a real cluster this field can be blank or far too small for a job this short.
-
-So for short tasks, the scheduler is a poor witness for memory. That is why the worker measures itself: `peak_rss_mb` in the result file is the operating system's own high-water mark for that one process, and `elapsed_s` is the worker's own stopwatch.
-
-Here is the comparison the agent reported, drawn to scale. Each block is 30 MB:
+Drawn to scale (30 MB per block), `sample_001` used **15 MB** out of **2,048 MB** reserved (and 0.025 s out of 900 s):
 
 ```text
 memory requested  ████████████████████████████████████████████████████████████████████  2048 MB
 memory used       ▌                                                                       15 MB
 ```
 
-Time is more extreme: 900 seconds requested, 0.025 seconds used. At the same scale as above, the "used" bar would be far too thin to print.
-
-**What just happened?** You now have measurements where Episode 4 had question marks: memory about 15 MB of 2,048 MB, time well under a second of 900 seconds.
-
 ::: {.callout-warning collapse="true" title="Troubleshooting: analyzing"}
 | You see | Likely cause | Do this |
 |:--|:--|:--|
-| `sacct` prints only the header | Wrong job ID, or (real cluster) accounting is a few seconds behind. | `echo $JOB`; compare with `jobs/loop_log.md`; try again after 10 seconds. |
-| `State` is `FAILED`, `ExitCode` `0:53`, and there is no log file | The log directory did not exist when the job started. Slurm does not create it. | `mkdir -p "$SCRATCH/logs"`, then resubmit: `sbatch --parsable jobs/smoke.sbatch`. |
-| `State` is `FAILED`, `ExitCode` `1:0`, and the log says `SCRATCH: Run 'source scripts/workshop_env.sh' before submitting` | The job was submitted from a shell without the environment. | Restart the agent from a terminal that has sourced the environment, then resubmit. |
-| The job stays `PD` for minutes (real cluster) | Look at the reason: `squeue -j $JOB -o "%i %T %r"`. `Resources` or `Priority` means wait. `PartitionTimeLimit` or `QOSMaxMemoryPerJob` means the request is not allowed. | Wait, or fix the request. |
-| The agent "waited" with `watch squeue` or a `while` loop | It ignored rule 5. | The launch gate denies those. Tell it: *"Poll with single squeue calls, 10 seconds apart, at most 6 times."* |
+| `sacct` prints only header | Wrong `$JOB` or 10 s accounting lag. | Check `jobs/loop_log.md` and wait 10 s. |
+| `FAILED 0:53`, no log | Missing `$SCRATCH/logs`. | `mkdir -p "$SCRATCH/logs"` and resubmit. |
+| `FAILED 1:0`, `SCRATCH` error | Submitted without `workshop_env.sh`. | Restart agent from a sourced terminal and resubmit. |
+| Stuck `PD` (real cluster) | Run `squeue -j $JOB -o "%i %T %r"`. | `Resources`/`Priority`: wait; limit error: fix script. |
+| Agent tried `watch` or `while` | Violated rule 5 (gate blocked it). | Tell it: *"Poll with single squeue calls, 10 s apart, max 6 checks."* |
 :::
 
-## 3. Visual / Analytical Check
+## Why `sacct` misses short jobs
 
-Put the three witnesses side by side for your job:
-
-| Question | Scheduler (`sacct`) | Log | Output (`shard_0001.json`) |
+| Check | Scheduler (`sacct`) | Log | Output + `check_results.py` |
 |:--|:--|:--|:--|
-| Did it end normally? | `COMPLETED 0:0` | `[OK] ...` | file exists |
-| Which sample? | task 1 | `sample_001` | `"sample_id": "sample_001"` |
-| How many reads? | not known to it | 343 | 343, and the checker counted 343 in the input |
-| Peak memory | sampled, unreliable here | 15.3 MB | 15.3 MB |
+| Clean exit | `COMPLETED 0:0` | `[OK]` line | JSON file present |
+| Sample identity | task 1 | `sample_001` | `"sample_id": "sample_001"` |
+| Completeness | — | 343 reads | 343 reads matched against FASTQ input |
+| Peak memory | Periodic poll (often blank <1 s) | 15.3 MB | 15.3 MB (OS kernel VmHWM) |
 
-What might mislead: every number in this table comes from one small sample. The request-to-use ratio of 134 does not say "this pipeline needs 15 MB". It says "sample_001 needed 15 MB". Six of your samples are 600 times larger. Keep that in mind for the next episode.
+Remember: this 134× memory ratio only measures `sample_001` (75 KB). Six jumbo samples are 600× larger—we will see what happens to them after adjusting.
 
 ![Left: why Slurm's periodic accounting poll (~30 s) misses or under-reports a 0.025 s task while the OS kernel high-water mark (VmHWM) records the exact 15.3 MB peak. Right: reserved vs. actually used memory and time on sample_001.](../assets/figures/fig09_three_witnesses_sampling.png){fig-alt="Two-panel figure. Panel A shows a 0.025-second job finishing long before Slurm's 30-second memory sampling tick, while OS VmHWM captures the 15.3 MB peak. Panel B shows 15.3 MB used out of 2,048 MB reserved (0.7%) and 0.025 s used out of 900 s reserved."}
 
-## 4. Play & Extend
+## Optional: try more
 
-- Ask the agent for the same job through its instruments: *"Call get_job_accounting for the smoke job and show me the raw result."* Which line carries `max_rss`?
-- Run plain `sacct -j $JOB`. The `State` column is 10 characters wide and `sacct` cuts longer values, marking the cut with `+`. Which state names will not fit? (You will meet one in Episode 7.)
-- PBS at home? The matching questions are `qstat <jobid>` for the queue and `qstat -xf <jobid>` for a finished job; look for `Exit_status` and `resources_used.mem`. See the [cheat sheet](../reference.qmd).
+- Ask the agent: *"Call `get_job_accounting` for the smoke job and show me the raw result."*
+- Run plain `sacct -j $JOB` (without `-P`) and note the 10-character `State` column truncation you will encounter in Episode 7.
 
 ::: {.callout-tip title="Key points"}
-- An empty `squeue` means "not in the queue any more", nothing else. `sacct` has the final state and exit code.
-- A job has three witnesses: scheduler, log, output. Analysis means reading all three and checking that they agree.
-- Use `sacct -X -P` for parsing. Memory lives on the `.batch` line and is sampled, so short jobs are under-reported.
-- Let the program measure itself, and ask the agent what its evidence does not show.
+- Empty `squeue` only means the job left the queue; check `sacct`, the log, and the output together.
+- Always pass `-X -P` when parsing `sacct`, and check `.batch` lines (or self-measured metrics) for short tasks.
+- Independent verification (`check_results.py`) catches silent partial or empty outputs that exit 0.
 :::
 
 **Next:** [Episode 6: Adjust & Verify](06-adjust-verify.qmd)

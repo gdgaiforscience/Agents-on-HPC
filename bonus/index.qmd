@@ -3,26 +3,23 @@ title: "Extension: Optimize the Compute Kernel with OpenEvolve"
 ---
 
 ::: {.bonus-banner}
-**Self-contained extension (16:30 – 17:25).** Episodes 0 to 9 do not depend on the files built here: if you are still finishing Episode 8's loop, finish that first (or catch up with `bash scripts/catch_up.sh iterate`). Otherwise, let's make those six jumbo tasks 14× faster—and see what changes on the cluster when you do! Stay for [Episode 9](../sessions/09-contracts-teardown.qmd) at 17:25 to write your cluster contract and tear down cloud resources.
+**Self-contained extension (16:30 – 17:25).** Episodes 0 to 9 do not depend on this module. If you are still wrapping up Episode 8, finish that first (or catch up with `bash scripts/catch_up.sh iterate`). Stay for [Episode 9](../sessions/09-contracts-teardown.qmd) at 17:25 for cluster contracts and teardown.
 :::
 
-## Why this is an aside, not a stage
+## Why this is separate from the job loop
 
-Everything in the core loop changes the **request**: how much memory, how much time, which tasks. The loop's own skill forbids touching the code or the data, and for a good reason: as long as the program is the same, an identical input gives an identical result, and "Verify" is easy.
+Episodes 4–8 never touch the analysis code or data—only `--mem`, `--time`, and `--array`—so identical inputs guarantee identical outputs. Optimizing the compute code itself introduces a new risk: **faster code that changes the science**. That requires an evolutionary search tool (**OpenEvolve**) paired with a strict correctness evaluator:
 
-Optimizing the program is a different activity with a different risk. The result itself can change. So it gets its own module, its own judge, and its own guard:
-
-| | The core loop (Episodes 4 to 8) | This bonus module |
+| | Core job loop (Episodes 4–8) | Kernel extension (B1–B2) |
 |:--|:--|:--|
-| What changes | the job request | the compute code |
-| What could go wrong | wasted or killed jobs | wrong science that looks fast |
-| The deterministic judge | `check_results.py` | an evaluator with a reference oracle |
-| Who proposes changes | your coding agent, following a skill | OpenEvolve, an evolutionary search |
-| Where it runs today | your Slurm cluster | mostly on one node; no array needed |
+| What changes | Slurm resource requests | Hot Python compute function |
+| Main risk | Killed or wasteful jobs | Wrong answers or node oversubscription |
+| Judge | `check_results.py` | Reference-oracle evaluator |
+| Engine | Coding agent + skill | OpenEvolve evolutionary search |
 
-## When is it worth optimizing?
+## When optimization is worth the effort
 
-When your own measurements say so. The loop recorded how long every task ran. Add it up for the reference run that ships with the workshop:
+Check where runtime actually went in [`labs/pipeline/reference_run.json`](../labs/pipeline/reference_run.json):
 
 ```bash
 python3 - <<'PY'
@@ -39,28 +36,23 @@ PY
 97 tasks, 85.3 core-seconds; the 6 jumbo tasks used 81.3 s = 95%
 ```
 
-Six tasks out of 97 used 95% of the compute time, and inside each of them nearly all of it went into one pure-Python loop that slides a window along every read. That loop is the **kernel**. It is small, it is hot, and it has an exact right answer. Those three properties are what make a piece of code a good candidate for automated optimization.
+Six jumbo tasks consume **95%** of total core-seconds, almost all inside one pure-Python k-mer loop with an exact mathematical specification—making it ideal for automated kernel optimization.
 
-## What OpenEvolve does
+## How OpenEvolve works
 
-[OpenEvolve](https://pypi.org/project/openevolve/) is an open-source implementation of the evolutionary code search introduced by AlphaEvolve (`arXiv:2506.13131`). You give it three files:
+[OpenEvolve](https://pypi.org/project/openevolve/) (an open-source implementation of AlphaEvolve, `arXiv:2506.13131`) takes three inputs:
+1. A **program** marking the editable region between `# EVOLVE-BLOCK-START` and `# EVOLVE-BLOCK-END`.
+2. An **evaluator** that scores candidate edits for correctness and speed.
+3. A **config YAML** specifying model endpoint, iterations, and population diversity.
 
-1. a **program** with the part it may change marked between `# EVOLVE-BLOCK-START` and `# EVOLVE-BLOCK-END`;
-2. an **evaluator**: a function that runs a candidate program and returns scores;
-3. a **configuration**: which model to ask, how many iterations, how to keep the population diverse.
+In a loop, the LLM proposes edits to the marked block, the evaluator tests and times them, and the highest-scoring variants seed the next generation. Because an optimizer exploits any loophole in its scoring function, Part B2 focuses on hardening that evaluator.
 
-It then repeats: ask a language model for a small change to the marked block, run the evaluator on the result, keep the candidates that score well. The model proposes; the evaluator decides. Everything depends on the evaluator being right, which is why half of this module is about the evaluator.
-
-## The module in two parts
-
-| Part | Time | What you do | Needs |
+| Part | Time | Focus | Requirements |
 |:--|:--|:--|:--|
-| [B1. Evolve the kernel](01-evolve-the-kernel.qmd) | 28 min | Measure the baseline kernel, compare it with an evolved one, run OpenEvolve, then plug the result into the real pipeline and re-verify. | Episode 0. The dataset from Episode 4 for the last step. A model API key only for the live run. |
-| Live Demo 4 | 7 min | Watch evaluators fan out over Slurm workers with a local open-weight model. | — |
-| [B2. Harden the evaluator](02-harden-the-evaluator.qmd) | 20 min | Watch two cheating programs fool a naive evaluator, then stop both with a two-stage cascade. | Episode 0 only. |
+| [B1. Evolve the kernel](01-evolve-the-kernel.qmd) | 28 min | Benchmark baseline vs. evolved NumPy kernel, run OpenEvolve, and re-measure memory inside `kmer_pipeline.py` | Episode 0 (plus Episode 4 dataset for Step 5; API key optional for Step 4) |
+| Live Demo 4 | 7 min | Slurm-distributed OpenEvolve with local Gemma on GPU | — |
+| [B2. Harden the evaluator](02-harden-the-evaluator.qmd) | 20 min | See two cheating kernels fool a naive evaluator, then block both with a two-stage cascade | Episode 0 only |
 
-## How it reconnects to the loop
-
-An evolved kernel is a new program, and a new program re-enters the loop at the beginning: one small job (Deploy), measure it (Analyze), set the request (Adjust), prove the result is identical (Verify), and only then Scale. Part B1 ends by doing exactly that for one task, and the measurement holds a surprise about memory that a speed benchmark alone would never show you.
+Note how B1 ends: plugging a 14× faster kernel into `kmer_pipeline.py` more than doubles peak memory—meaning any optimized program must re-enter Deploy → Analyze → Adjust → Verify before scaling.
 
 **Start:** [B1. Evolve the kernel](01-evolve-the-kernel.qmd)
