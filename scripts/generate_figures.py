@@ -58,25 +58,20 @@ def _tufte_axes(ax: plt.Axes) -> None:
 
 def make_banner() -> None:
     """The loop the workshop teaches: six stages, with Iterate feeding back into Analyze."""
-    fig, ax = plt.subplots(figsize=(14, 4.25), dpi=180)
+    fig, ax = plt.subplots(figsize=(14, 3.47), dpi=180)
     fig.patch.set_facecolor("#FFFFFF")
     ax.set_facecolor("#FFFFFF")
     ax.set_xlim(0, 14)
-    ax.set_ylim(0, 4.25)
+    ax.set_ylim(0.55, 4.02)
     ax.axis("off")
 
     header = patches.FancyBboxPatch(
-        (0.25, 3.22), 13.5, 0.82, boxstyle="round,pad=0.06,rounding_size=0.14",
+        (0.25, 3.22), 13.5, 0.62, boxstyle="round,pad=0.06,rounding_size=0.14",
         facecolor=TINT_BLUE, edgecolor="none"
     )
     ax.add_patch(header)
-    ax.text(0.55, 3.75, "Agents on HPC: hand the job loop to an agent, and stay in control",
-            color="#FFFFFF", fontsize=17, fontweight="bold", va="center")
-    ax.text(
-        0.55, 3.41,
-        "ISC 2027 full-day tutorial  |  your own Slurm cluster  |  rules · launch gates · written procedures · read-only cluster tools",
-        color=SURF_YELLOW, fontsize=9.8, va="center",
-    )
+    ax.text(7.0, 3.53, "Agents on HPC",
+            color="#FFFFFF", fontsize=20, fontweight="bold", ha="center", va="center")
 
     stages = [
         ("1 Deploy", "one small\nbaseline job", SURF_BLUE, TINT_BLUE),
@@ -109,22 +104,6 @@ def make_banner() -> None:
     ax.text((centers[1] + centers[5]) / 2, 0.80,
             "the agent repeats stages 2 to 4 on what failed, inside a budget you signed",
             color=TINT_GREEN, fontsize=10, fontweight="bold", ha="center", va="center")
-
-    # Clean bottom pills instead of floating text
-    left_pill = patches.FancyBboxPatch(
-        (0.85, 0.12), 6.0, 0.36, boxstyle="round,pad=0.04,rounding_size=0.10",
-        facecolor=LIGHT_GREY, edgecolor="#DADCE0", linewidth=1.0
-    )
-    right_pill = patches.FancyBboxPatch(
-        (7.25, 0.12), 5.9, 0.36, boxstyle="round,pad=0.04,rounding_size=0.10",
-        facecolor=LIGHT_GREY, edgecolor="#DADCE0", linewidth=1.0
-    )
-    ax.add_patch(left_pill)
-    ax.add_patch(right_pill)
-    ax.text(3.85, 0.30, "Morning setup: cluster · meet agent · fence it · ground it",
-            color=BLACK, fontsize=9.3, fontweight="bold", ha="center", va="center")
-    ax.text(10.20, 0.30, "Afternoon extension: optimize hot kernel + contract & teardown",
-            color=BLACK, fontsize=9.3, fontweight="bold", ha="center", va="center")
 
     fig.savefig(ASSETS_DIR / "workshop_banner.png", dpi=180, bbox_inches="tight", pad_inches=0.1)
     plt.close(fig)
